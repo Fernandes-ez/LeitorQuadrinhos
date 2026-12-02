@@ -74,6 +74,10 @@
     <div class="loading-dot"></div>
     <span style="font-size:13px;color:#8E95A9;">Carregando Alexandria Comics...</span>
   </div>
+  <script type="module" async>
+    import * as pdfjsLib from 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.9.155/pdf.min.mjs';
+    pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.9.155/pdf.worker.min.mjs";
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>
