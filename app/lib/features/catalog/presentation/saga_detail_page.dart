@@ -5,7 +5,7 @@ import '../../../shared/widgets/chapter_cover.dart';
 import '../../../shared/widgets/drive_image.dart';
 import '../../reader/presentation/reader_page.dart';
 
-/// Detalhes da saga: sinopse, reações/favorito e lista de capítulos.
+/// Detalhes da saga: sinopse, reações/favorito e lista de capítulos com marcador de leitura.
 class SagaDetailPage extends StatefulWidget {
   const SagaDetailPage({
     super.key,
@@ -21,6 +21,7 @@ class SagaDetailPage extends StatefulWidget {
 class _SagaDetailPageState extends State<SagaDetailPage> {
   final _client = Supabase.instance.client;
   late Future<List<Map<String, dynamic>>> _capitulosFuture;
+  Map<String, Map<String, dynamic>> _historico = {};
   int? _nota;
   bool _favorito = false;
 
@@ -39,9 +40,27 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
         .select()
         .eq('saga_id', _sagaId)
         .order('numero', ascending: true);
-    return (rows as List<dynamic>)
+    final caps = (rows as List<dynamic>)
         .map((e) => Map<String, dynamic>.from(e as Map))
         .toList();
+    await _loadHistorico(caps.map((c) => c['id'] as String).toList());
+    return caps;
+  }
+
+  Future<void> _loadHistorico(List<String> capituloIds) async {
+    final userId = _client.auth.currentUser?.id;
+    if (userId == null || capituloIds.isEmpty) return;
+    final rows = await _client
+        .from('historico_leitura')
+        .select()
+        .eq('usuario_id', userId)
+        .inFilter('capitulo_id', capituloIds);
+    final map = <String, Map<String, dynamic>>{};
+    for (final r in rows as List<dynamic>) {
+      final m = Map<String, dynamic>.from(r as Map);
+      map[m['capitulo_id'] as String] = m;
+    }
+    if (mounted) setState(() => _historico = map);
   }
 
   Future<void> _loadAvaliacao() async {
@@ -86,6 +105,59 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
     if (size is! num || size <= 0) return '';
     final mb = size / (1024 * 1024);
     return '${mb.toStringAsFixed(1)} MB';
+  }
+
+  Widget _buildProgressBadge(ThemeData theme, Map<String, dynamic>? prog) {
+    if (prog == null) return const SizedBox.shrink();
+    final concluido = (prog['concluido'] as bool?) ?? false;
+    final pagina = (prog['pagina_atual'] as int?) ?? 1;
+
+    if (concluido) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: Colors.green.withValues(alpha: 0.2),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: Colors.green.shade400, width: 0.8),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.check_circle_rounded,
+                size: 14, color: Colors.green.shade300),
+            const SizedBox(width: 4),
+            Text(
+              'Lido',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: Colors.green.shade300,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (pagina > 1) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.primary.withValues(alpha: 0.18),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Text(
+          'Pág. $pagina',
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            color: theme.colorScheme.primary,
+          ),
+        ),
+      );
+    }
+
+    return const SizedBox.shrink();
   }
 
   @override
@@ -215,8 +287,11 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
 
               return Column(
                 children: capitulos.map((cap) {
+                  final capId = cap['id'] as String;
                   final sizeLabel = _formatBytes(cap['tamanho_bytes']);
                   final driveFileId = (cap['drive_file_id'] as String?) ?? '';
+                  final prog = _historico[capId];
+
                   return Card(
                     margin: const EdgeInsets.only(bottom: 8),
                     child: ListTile(
@@ -236,13 +311,25 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
                         ),
                       ),
                       title: Text((cap['titulo'] as String?) ?? 'Capítulo'),
-                      subtitle: sizeLabel.isNotEmpty ? Text(sizeLabel) : null,
-                      trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => ReaderPage(capitulo: cap),
-                        ),
+                      subtitle: Row(
+                        children: [
+                          if (sizeLabel.isNotEmpty) Text(sizeLabel),
+                          if (sizeLabel.isNotEmpty && prog != null)
+                            const SizedBox(width: 8),
+                          _buildProgressBadge(theme, prog),
+                        ],
                       ),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () async {
+                        await Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => ReaderPage(capitulo: cap),
+                          ),
+                        );
+                        _loadHistorico(
+                          capitulos.map((c) => c['id'] as String).toList(),
+                        );
+                      },
                     ),
                   );
                 }).toList(),

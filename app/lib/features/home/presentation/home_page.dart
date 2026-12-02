@@ -2,13 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/theme/app_theme.dart';
-import '../../../shared/widgets/drive_image.dart';
+import '../../../shared/widgets/smart_cover.dart';
 import '../../admin/presentation/admin_page.dart';
 import '../../auth/data/device_service.dart';
+import '../../catalog/presentation/favoritos_page.dart';
 import '../../catalog/presentation/personagens_page.dart';
 import '../../catalog/presentation/saga_detail_page.dart';
+import '../../profile/presentation/profile_page.dart';
 
-/// Home do clube: busca, recomendações híbridas e vitrine por editora.
+/// Home do clube com abas Explorar, Favoritos (❤️ Amei) e Perfil.
 class HomePage extends StatefulWidget {
   const HomePage({
     super.key,
@@ -26,6 +28,8 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   final _client = Supabase.instance.client;
   final _searchController = TextEditingController();
+  int _tabIndex = 0;
+
   late Future<List<Map<String, dynamic>>> _editorasFuture;
   late Future<List<Map<String, dynamic>>> _recomendacoesFuture;
   List<Map<String, dynamic>>? _searchResults;
@@ -47,7 +51,7 @@ class _HomePageState extends State<HomePage> {
   Future<List<Map<String, dynamic>>> _loadEditoras() async {
     final rows = await _client
         .from('editoras')
-        .select()
+        .select('*, personagens(icone_drive_id, sagas(capa_drive_id, capitulos(drive_file_id)))')
         .order('ordem_exibicao', ascending: true)
         .order('nome', ascending: true);
     return (rows as List<dynamic>)
@@ -63,7 +67,6 @@ class _HomePageState extends State<HomePage> {
       );
       return (rows as List<dynamic>).map((e) {
         final m = Map<String, dynamic>.from(e as Map);
-        // Normaliza `saga_id` para `id` usado em SagaDetailPage
         m['id'] = m['saga_id'];
         return m;
       }).toList();
@@ -86,7 +89,7 @@ class _HomePageState extends State<HomePage> {
     try {
       final rows = await _client
           .from('sagas')
-          .select()
+          .select('*, capitulos(drive_file_id)')
           .or('titulo.ilike.%$trimmed%,autor.ilike.%$trimmed%')
           .order('titulo', ascending: true)
           .limit(30);
@@ -108,13 +111,57 @@ class _HomePageState extends State<HomePage> {
     });
   }
 
+  ({String? imageId, String? chapterFileId}) _resolveEditoraCover(
+    Map<String, dynamic> editora,
+  ) {
+    final logo = editora['logo_drive_id'] as String?;
+    if (logo != null && logo.isNotEmpty) {
+      return (imageId: logo, chapterFileId: null);
+    }
+
+    final personagens = (editora['personagens'] as List<dynamic>?) ?? const [];
+    for (final p in personagens) {
+      final pm = p as Map;
+      final icone = pm['icone_drive_id'] as String?;
+      if (icone != null && icone.isNotEmpty) {
+        return (imageId: icone, chapterFileId: null);
+      }
+      final sagas = (pm['sagas'] as List<dynamic>?) ?? const [];
+      for (final s in sagas) {
+        final sm = s as Map;
+        final capa = sm['capa_drive_id'] as String?;
+        if (capa != null && capa.isNotEmpty) {
+          return (imageId: capa, chapterFileId: null);
+        }
+        final caps = (sm['capitulos'] as List<dynamic>?) ?? const [];
+        if (caps.isNotEmpty) {
+          final fileId = (caps.first as Map)['drive_file_id'] as String?;
+          if (fileId != null && fileId.isNotEmpty) {
+            return (imageId: null, chapterFileId: fileId);
+          }
+        }
+      }
+    }
+    return (imageId: null, chapterFileId: null);
+  }
+
+  String? _firstSagaChapterFileId(Map<String, dynamic> saga) {
+    final caps = (saga['capitulos'] as List<dynamic>?) ?? const [];
+    if (caps.isEmpty) return null;
+    return (caps.first as Map)['drive_file_id'] as String?;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final title = switch (_tabIndex) {
+      0 => 'Olá, ${widget.perfil.nome}',
+      1 => 'Meus Favoritos',
+      _ => 'Meu Perfil',
+    };
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('Olá, ${widget.perfil.nome}'),
+        title: Text(title),
         actions: [
           if (widget.perfil.isAdmin)
             IconButton(
@@ -127,243 +174,272 @@ class _HomePageState extends State<HomePage> {
                 _refresh();
               },
             ),
-          IconButton(
-            tooltip: 'Sair',
-            icon: const Icon(Icons.logout_rounded),
-            onPressed: () => _client.auth.signOut(),
+        ],
+      ),
+      body: switch (_tabIndex) {
+        0 => _buildExploreTab(context),
+        1 => const FavoritosPage(),
+        _ => ProfilePage(perfil: widget.perfil),
+      },
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tabIndex,
+        onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.explore_outlined),
+            selectedIcon: Icon(Icons.explore_rounded),
+            label: 'Explorar',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.favorite_outline_rounded),
+            selectedIcon: Icon(Icons.favorite_rounded),
+            label: 'Favoritos',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.person_outline_rounded),
+            selectedIcon: Icon(Icons.person_rounded),
+            label: 'Perfil',
           ),
         ],
       ),
-      body: RefreshIndicator(
-        onRefresh: () async => _refresh(),
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            TextField(
-              controller: _searchController,
-              textInputAction: TextInputAction.search,
-              onChanged: _runSearch,
-              decoration: InputDecoration(
-                hintText: 'Buscar sagas por título ou autor...',
-                prefixIcon: const Icon(Icons.search_rounded),
-                suffixIcon: _searchController.text.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.clear_rounded),
-                        onPressed: () {
-                          _searchController.clear();
-                          _runSearch('');
-                        },
-                      )
-                    : null,
+    );
+  }
+
+  Widget _buildExploreTab(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return RefreshIndicator(
+      onRefresh: () async => _refresh(),
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          TextField(
+            controller: _searchController,
+            textInputAction: TextInputAction.search,
+            onChanged: _runSearch,
+            decoration: InputDecoration(
+              hintText: 'Buscar sagas por título ou autor...',
+              prefixIcon: const Icon(Icons.search_rounded),
+              suffixIcon: _searchController.text.isNotEmpty
+                  ? IconButton(
+                      icon: const Icon(Icons.clear_rounded),
+                      onPressed: () {
+                        _searchController.clear();
+                        _runSearch('');
+                      },
+                    )
+                  : null,
+            ),
+          ),
+          const SizedBox(height: 20),
+          if (_searching)
+            const Center(child: CircularProgressIndicator())
+          else if (_searchResults != null) ...[
+            Text(
+              'Resultados (${_searchResults!.length})',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.bold,
               ),
             ),
-            const SizedBox(height: 20),
-            if (_searching)
-              const Center(child: CircularProgressIndicator())
-            else if (_searchResults != null) ...[
-              Text(
-                'Resultados (${_searchResults!.length})',
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 12),
-              if (_searchResults!.isEmpty)
-                const Text('Nenhuma saga encontrada para esta busca.')
-              else
-                ..._searchResults!.map(
-                  (saga) => Card(
-                    margin: const EdgeInsets.only(bottom: 8),
-                    child: ListTile(
-                      leading: SizedBox(
-                        width: 44,
-                        height: 60,
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(6),
-                          child: DriveImage(
-                            fileId: saga['capa_drive_id'] as String?,
-                          ),
+            const SizedBox(height: 12),
+            if (_searchResults!.isEmpty)
+              const Text('Nenhuma saga encontrada para esta busca.')
+            else
+              ..._searchResults!.map(
+                (saga) => Card(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  child: ListTile(
+                    leading: SizedBox(
+                      width: 44,
+                      height: 60,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(6),
+                        child: SmartCover(
+                          imageDriveId: saga['capa_drive_id'] as String?,
+                          fallbackChapterFileId: _firstSagaChapterFileId(saga),
                         ),
                       ),
-                      title: Text((saga['titulo'] as String?) ?? 'Saga'),
-                      subtitle: Text((saga['autor'] as String?) ?? ''),
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => SagaDetailPage(saga: saga),
-                        ),
+                    ),
+                    title: Text((saga['titulo'] as String?) ?? 'Saga'),
+                    subtitle: Text((saga['autor'] as String?) ?? ''),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => SagaDetailPage(saga: saga),
                       ),
                     ),
                   ),
                 ),
-            ] else ...[
-              FutureBuilder<List<Map<String, dynamic>>>(
-                future: _recomendacoesFuture,
-                builder: (context, snapshot) {
-                  final recs = snapshot.data ?? const [];
-                  if (recs.isEmpty) return const SizedBox.shrink();
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Recomendados para você',
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
+              ),
+          ] else ...[
+            FutureBuilder<List<Map<String, dynamic>>>(
+              future: _recomendacoesFuture,
+              builder: (context, snapshot) {
+                final recs = snapshot.data ?? const [];
+                if (recs.isEmpty) return const SizedBox.shrink();
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Recomendados para você',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
                       ),
-                      const SizedBox(height: 12),
-                      SizedBox(
-                        height: 210,
-                        child: ListView.separated(
-                          scrollDirection: Axis.horizontal,
-                          itemCount: recs.length,
-                          separatorBuilder: (_, __) =>
-                              const SizedBox(width: 12),
-                          itemBuilder: (context, index) {
-                            final saga = recs[index];
-                            return SizedBox(
-                              width: 128,
-                              child: Card(
-                                clipBehavior: Clip.antiAlias,
-                                child: InkWell(
-                                  onTap: () => Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) =>
-                                          SagaDetailPage(saga: saga),
-                                    ),
-                                  ),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    children: [
-                                      Expanded(
-                                        child: DriveImage(
-                                          fileId:
-                                              saga['capa_drive_id'] as String?,
-                                        ),
-                                      ),
-                                      Padding(
-                                        padding: const EdgeInsets.all(8),
-                                        child: Text(
-                                          (saga['titulo'] as String?) ?? 'Saga',
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      height: 210,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: recs.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 12),
+                        itemBuilder: (context, index) {
+                          final saga = recs[index];
+                          return SizedBox(
+                            width: 128,
+                            child: Card(
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(
+                                onTap: () => Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => SagaDetailPage(saga: saga),
                                   ),
                                 ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                      const SizedBox(height: 24),
-                    ],
-                  );
-                },
-              ),
-              Text(
-                'Editoras',
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 12),
-              FutureBuilder<List<Map<String, dynamic>>>(
-                future: _editorasFuture,
-                builder: (context, snapshot) {
-                  if (snapshot.connectionState != ConnectionState.done) {
-                    return const Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Center(child: CircularProgressIndicator()),
-                    );
-                  }
-                  if (snapshot.hasError) {
-                    return Text('Erro: ${snapshot.error}');
-                  }
-
-                  final editoras = snapshot.data ?? const [];
-                  if (editoras.isEmpty) {
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 24),
-                      child: Text(
-                        widget.perfil.isAdmin
-                            ? 'Nenhuma editora sincronizada ainda. Abra o Painel Admin e clique em "Escanear Google Drive".'
-                            : 'O catálogo ainda está vazio.',
-                        textAlign: TextAlign.center,
-                      ),
-                    );
-                  }
-
-                  return GridView.builder(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    gridDelegate:
-                        const SliverGridDelegateWithMaxCrossAxisExtent(
-                      maxCrossAxisExtent: 220,
-                      mainAxisSpacing: 12,
-                      crossAxisSpacing: 12,
-                      childAspectRatio: 1.15,
-                    ),
-                    itemCount: editoras.length,
-                    itemBuilder: (context, index) {
-                      final editora = editoras[index];
-                      final color = AppTheme.parseHexColor(
-                        editora['cor_destaque'] as String?,
-                      );
-                      return Card(
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          onTap: () {
-                            widget.onAccentColorChanged(color);
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) =>
-                                    PersonagensPage(editora: editora),
-                              ),
-                            );
-                          },
-                          child: Container(
-                            decoration: BoxDecoration(
-                              border: Border(
-                                top: BorderSide(color: color, width: 4),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Expanded(
+                                      child: SmartCover(
+                                        imageDriveId:
+                                            saga['capa_drive_id'] as String?,
+                                      ),
+                                    ),
+                                    Padding(
+                                      padding: const EdgeInsets.all(8),
+                                      child: Text(
+                                        (saga['titulo'] as String?) ?? 'Saga',
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
-                            padding: const EdgeInsets.all(12),
-                            child: Column(
-                              children: [
-                                Expanded(
-                                  child: DriveImage(
-                                    fileId: editora['logo_drive_id'] as String?,
-                                    fit: BoxFit.contain,
-                                    placeholderIcon: Icons.auto_stories_rounded,
-                                  ),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                  ],
+                );
+              },
+            ),
+            Text(
+              'Editoras',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 12),
+            FutureBuilder<List<Map<String, dynamic>>>(
+              future: _editorasFuture,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState != ConnectionState.done) {
+                  return const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Center(child: CircularProgressIndicator()),
+                  );
+                }
+                if (snapshot.hasError) {
+                  return Text('Erro: ${snapshot.error}');
+                }
+
+                final editoras = snapshot.data ?? const [];
+                if (editoras.isEmpty) {
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 24),
+                    child: Text(
+                      widget.perfil.isAdmin
+                          ? 'Nenhuma editora sincronizada ainda. Abra o Painel Admin e clique em "Escanear Google Drive".'
+                          : 'O catálogo ainda está vazio.',
+                      textAlign: TextAlign.center,
+                    ),
+                  );
+                }
+
+                return GridView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: 220,
+                    mainAxisSpacing: 12,
+                    crossAxisSpacing: 12,
+                    childAspectRatio: 0.95,
+                  ),
+                  itemCount: editoras.length,
+                  itemBuilder: (context, index) {
+                    final editora = editoras[index];
+                    final color = AppTheme.parseHexColor(
+                      editora['cor_destaque'] as String?,
+                    );
+                    final cover = _resolveEditoraCover(editora);
+                    return Card(
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () {
+                          widget.onAccentColorChanged(color);
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  PersonagensPage(editora: editora),
+                            ),
+                          );
+                        },
+                        child: Container(
+                          decoration: BoxDecoration(
+                            border: Border(
+                              top: BorderSide(color: color, width: 4),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Expanded(
+                                child: SmartCover(
+                                  imageDriveId: cover.imageId,
+                                  fallbackChapterFileId: cover.chapterFileId,
+                                  fit: BoxFit.cover,
+                                  placeholderIcon: Icons.auto_stories_rounded,
                                 ),
-                                const SizedBox(height: 8),
-                                Text(
+                              ),
+                              Padding(
+                                padding: const EdgeInsets.all(10),
+                                child: Text(
                                   (editora['nome'] as String?) ?? 'Editora',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
                                   style: theme.textTheme.titleSmall?.copyWith(
                                     fontWeight: FontWeight.bold,
                                   ),
                                 ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
                         ),
-                      );
-                    },
-                  );
-                },
-              ),
-            ],
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
           ],
-        ),
+        ],
       ),
     );
   }

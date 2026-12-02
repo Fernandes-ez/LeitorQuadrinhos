@@ -69,12 +69,24 @@ async function listFolderChildren(
 
 function findImageId(items: DriveItem[], prefix: string): string | null {
   const lower = prefix.toLowerCase();
-  const found = items.find(
+  const exact = items.find(
     (item) =>
       item.mimeType !== FOLDER_MIME &&
       item.name.toLowerCase().startsWith(lower),
   );
-  return found?.id ?? null;
+  if (exact) return exact.id;
+
+  const anyImage = items.find((item) => {
+    if (item.mimeType === FOLDER_MIME) return false;
+    const n = item.name.toLowerCase();
+    return (
+      n.endsWith('.jpg') ||
+      n.endsWith('.jpeg') ||
+      n.endsWith('.png') ||
+      n.endsWith('.webp')
+    );
+  });
+  return anyImage?.id ?? null;
 }
 
 const COMIC_EXTENSIONS = ['.cbz', '.cbr', '.pdf', '.zip'];

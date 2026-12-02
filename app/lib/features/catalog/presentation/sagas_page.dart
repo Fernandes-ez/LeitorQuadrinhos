@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../../../shared/widgets/drive_image.dart';
+import '../../../shared/widgets/smart_cover.dart';
 import 'saga_detail_page.dart';
 
-/// Lista de sagas/arcos de um personagem.
+/// Lista de sagas/arcos de um personagem com capa automática.
 class SagasPage extends StatefulWidget {
   const SagasPage({
     super.key,
@@ -29,13 +29,19 @@ class _SagasPageState extends State<SagasPage> {
   Future<List<Map<String, dynamic>>> _loadSagas() async {
     final rows = await Supabase.instance.client
         .from('sagas')
-        .select()
+        .select('*, capitulos(drive_file_id)')
         .eq('personagem_id', widget.personagem['id'] as String)
         .order('ordem_leitura', ascending: true)
         .order('titulo', ascending: true);
     return (rows as List<dynamic>)
         .map((e) => Map<String, dynamic>.from(e as Map))
         .toList();
+  }
+
+  String? _firstChapterFileId(Map<String, dynamic> saga) {
+    final caps = (saga['capitulos'] as List<dynamic>?) ?? const [];
+    if (caps.isEmpty) return null;
+    return (caps.first as Map)['drive_file_id'] as String?;
   }
 
   @override
@@ -83,8 +89,9 @@ class _SagasPageState extends State<SagasPage> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Expanded(
-                        child: DriveImage(
-                          fileId: saga['capa_drive_id'] as String?,
+                        child: SmartCover(
+                          imageDriveId: saga['capa_drive_id'] as String?,
+                          fallbackChapterFileId: _firstChapterFileId(saga),
                         ),
                       ),
                       Padding(

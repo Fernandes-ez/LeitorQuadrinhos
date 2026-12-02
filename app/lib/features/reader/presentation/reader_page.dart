@@ -1,14 +1,12 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:photo_view/photo_view.dart';
-import 'package:photo_view/photo_view_gallery.dart';
 
 import '../data/comic_reader_service.dart';
 
 enum ReaderMode { single, doublePage, webtoon }
 
-/// Leitor profissional de quadrinhos: Zoom 3x, Página Dupla e Webtoon Vertical.
+/// Leitor profissional de quadrinhos: Zoom no ponto do duplo toque, Página Dupla e Webtoon.
 class ReaderPage extends StatefulWidget {
   const ReaderPage({
     super.key,
@@ -30,6 +28,7 @@ class _ReaderPageState extends State<ReaderPage> {
   double _progress = 0;
   int _currentPage = 1; // 1-indexed
   bool _showControls = true;
+  bool _isZoomed = false;
   ReaderMode? _modeOverride;
 
   String get _capituloId => widget.capitulo['id'] as String;
@@ -153,10 +152,7 @@ class _ReaderPageState extends State<ReaderPage> {
               ),
             )
           else
-            GestureDetector(
-              onTap: () => setState(() => _showControls = !_showControls),
-              child: _buildReaderView(pages, mode),
-            ),
+            _buildReaderView(pages, mode),
 
           if (_showControls && pages != null)
             Positioned(
@@ -174,7 +170,10 @@ class _ReaderPageState extends State<ReaderPage> {
                       ReaderMode.doublePage => Icons.menu_book_rounded,
                       ReaderMode.webtoon => Icons.view_day_rounded,
                     }),
-                    onSelected: (m) => setState(() => _modeOverride = m),
+                    onSelected: (m) => setState(() {
+                      _modeOverride = m;
+                      _isZoomed = false;
+                    }),
                     itemBuilder: (_) => const [
                       PopupMenuItem(
                         value: ReaderMode.single,
@@ -243,15 +242,18 @@ class _ReaderPageState extends State<ReaderPage> {
 
   Widget _buildReaderView(List<Uint8List> pages, ReaderMode mode) {
     if (mode == ReaderMode.webtoon) {
-      return ListView.builder(
-        itemCount: pages.length,
-        itemBuilder: (context, index) {
-          return Image.memory(
-            pages[index],
-            fit: BoxFit.fitWidth,
-            gaplessPlayback: true,
-          );
-        },
+      return GestureDetector(
+        onTap: () => setState(() => _showControls = !_showControls),
+        child: ListView.builder(
+          itemCount: pages.length,
+          itemBuilder: (context, index) {
+            return Image.memory(
+              pages[index],
+              fit: BoxFit.fitWidth,
+              gaplessPlayback: true,
+            );
+          },
+        ),
       );
     }
 
@@ -260,16 +262,25 @@ class _ReaderPageState extends State<ReaderPage> {
       final controller = PageController(initialPage: (_currentPage - 1) ~/ 2);
       return PageView.builder(
         controller: controller,
+        physics: _isZoomed
+            ? const NeverScrollableScrollPhysics()
+            : const PageScrollPhysics(),
         itemCount: spreadCount,
         onPageChanged: (spreadIdx) {
-          setState(() => _currentPage = (spreadIdx * 2) + 1);
+          setState(() {
+            _currentPage = (spreadIdx * 2) + 1;
+            _isZoomed = false;
+          });
           _persistProgress();
         },
         itemBuilder: (context, spreadIdx) {
           final leftIdx = spreadIdx * 2;
           final rightIdx = leftIdx + 1;
-          return InteractiveViewer(
-            maxScale: 3.0,
+          return _FocalZoomContainer(
+            onSingleTap: () => setState(() => _showControls = !_showControls),
+            onZoomChanged: (z) {
+              if (_isZoomed != z) setState(() => _isZoomed = z);
+            },
             child: Row(
               children: [
                 Expanded(
@@ -296,21 +307,124 @@ class _ReaderPageState extends State<ReaderPage> {
       );
     }
 
-    return PhotoViewGallery.builder(
-      pageController: _pageController,
+    return PageView.builder(
+      controller: _pageController,
+      physics: _isZoomed
+          ? const NeverScrollableScrollPhysics()
+          : const PageScrollPhysics(),
       itemCount: pages.length,
-      backgroundDecoration: const BoxDecoration(color: Colors.black),
       onPageChanged: (idx) {
-        setState(() => _currentPage = idx + 1);
+        setState(() {
+          _currentPage = idx + 1;
+          _isZoomed = false;
+        });
         _persistProgress();
       },
-      builder: (context, index) {
-        return PhotoViewGalleryPageOptions(
-          imageProvider: MemoryImage(pages[index]),
-          minScale: PhotoViewComputedScale.contained,
-          maxScale: PhotoViewComputedScale.contained * 3.0,
+      itemBuilder: (context, index) {
+        return _FocalZoomContainer(
+          onSingleTap: () => setState(() => _showControls = !_showControls),
+          onZoomChanged: (z) {
+            if (_isZoomed != z) setState(() => _isZoomed = z);
+          },
+          child: Center(
+            child: Image.memory(
+              pages[index],
+              fit: BoxFit.contain,
+              gaplessPlayback: true,
+            ),
+          ),
         );
       },
+    );
+  }
+}
+
+/// Container com pinch-to-zoom e duplo toque que amplia exatamente no ponto tocado.
+class _FocalZoomContainer extends StatefulWidget {
+  const _FocalZoomContainer({
+    required this.child,
+    required this.onSingleTap,
+    required this.onZoomChanged,
+  });
+
+  final Widget child;
+  final VoidCallback onSingleTap;
+  final ValueChanged<bool> onZoomChanged;
+
+  @override
+  State<_FocalZoomContainer> createState() => _FocalZoomContainerState();
+}
+
+class _FocalZoomContainerState extends State<_FocalZoomContainer>
+    with SingleTickerProviderStateMixin {
+  final _transformController = TransformationController();
+  late final AnimationController _animController;
+  Animation<Matrix4>? _animation;
+  TapDownDetails? _doubleTapDetails;
+
+  @override
+  void initState() {
+    super.initState();
+    _animController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 220),
+    )..addListener(() {
+        if (_animation != null) {
+          _transformController.value = _animation!.value;
+        }
+      });
+  }
+
+  @override
+  void dispose() {
+    _animController.dispose();
+    _transformController.dispose();
+    super.dispose();
+  }
+
+  void _handleDoubleTap() {
+    final currentScale = _transformController.value.getMaxScaleOnAxis();
+    final Matrix4 target;
+    final bool zoomingIn;
+
+    if (currentScale > 1.05) {
+      target = Matrix4.identity();
+      zoomingIn = false;
+    } else {
+      final pos = _doubleTapDetails?.localPosition ?? Offset.zero;
+      const scale = 2.5;
+      target = Matrix4.identity()
+        ..translateByDouble(-pos.dx * (scale - 1), -pos.dy * (scale - 1), 0, 1)
+        ..scaleByDouble(scale, scale, scale, 1);
+      zoomingIn = true;
+    }
+
+    _animation = Matrix4Tween(
+      begin: _transformController.value,
+      end: target,
+    ).animate(
+      CurvedAnimation(parent: _animController, curve: Curves.easeOutCubic),
+    );
+    _animController.forward(from: 0);
+    widget.onZoomChanged(zoomingIn);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: widget.onSingleTap,
+      onDoubleTapDown: (details) => _doubleTapDetails = details,
+      onDoubleTap: _handleDoubleTap,
+      child: InteractiveViewer(
+        transformationController: _transformController,
+        minScale: 1.0,
+        maxScale: 4.0,
+        onInteractionEnd: (_) {
+          final zoomed = _transformController.value.getMaxScaleOnAxis() > 1.05;
+          widget.onZoomChanged(zoomed);
+        },
+        child: SizedBox.expand(child: widget.child),
+      ),
     );
   }
 }
