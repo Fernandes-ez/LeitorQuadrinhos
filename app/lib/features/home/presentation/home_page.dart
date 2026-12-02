@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../shared/widgets/chapter_cover.dart';
 import '../../../shared/widgets/smart_cover.dart';
 import '../../admin/presentation/admin_page.dart';
 import '../../auth/data/device_service.dart';
@@ -9,6 +10,7 @@ import '../../catalog/presentation/favoritos_page.dart';
 import '../../catalog/presentation/personagens_page.dart';
 import '../../catalog/presentation/saga_detail_page.dart';
 import '../../profile/presentation/profile_page.dart';
+import '../../reader/presentation/reader_page.dart';
 
 /// Home do clube com abas Explorar, Favoritos (❤️ Amei) e Perfil.
 class HomePage extends StatefulWidget {
@@ -32,6 +34,8 @@ class _HomePageState extends State<HomePage> {
 
   late Future<List<Map<String, dynamic>>> _editorasFuture;
   late Future<List<Map<String, dynamic>>> _recomendacoesFuture;
+  late Future<Map<String, dynamic>?> _continueReadingFuture;
+  bool _hideContinueBanner = false;
   List<Map<String, dynamic>>? _searchResults;
   bool _searching = false;
 
@@ -40,6 +44,7 @@ class _HomePageState extends State<HomePage> {
     super.initState();
     _editorasFuture = _loadEditoras();
     _recomendacoesFuture = _loadRecomendacoes();
+    _continueReadingFuture = _loadLastReading();
   }
 
   @override
@@ -104,10 +109,43 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  Future<Map<String, dynamic>?> _loadLastReading() async {
+    final userId = _client.auth.currentUser?.id;
+    if (userId == null) return null;
+    try {
+      final row = await _client
+          .from('historico_leitura')
+          .select(
+            'pagina_atual, concluido, atualizado_em, capitulos(*, sagas(titulo))',
+          )
+          .eq('usuario_id', userId)
+          .eq('concluido', false)
+          .order('atualizado_em', ascending: false)
+          .limit(1)
+          .maybeSingle();
+      if (row != null) return Map<String, dynamic>.from(row);
+
+      final lastAny = await _client
+          .from('historico_leitura')
+          .select(
+            'pagina_atual, concluido, atualizado_em, capitulos(*, sagas(titulo))',
+          )
+          .eq('usuario_id', userId)
+          .order('atualizado_em', ascending: false)
+          .limit(1)
+          .maybeSingle();
+      return lastAny == null ? null : Map<String, dynamic>.from(lastAny);
+    } catch (_) {
+      return null;
+    }
+  }
+
   void _refresh() {
     setState(() {
       _editorasFuture = _loadEditoras();
       _recomendacoesFuture = _loadRecomendacoes();
+      _continueReadingFuture = _loadLastReading();
+      _hideContinueBanner = false;
     });
   }
 
@@ -271,6 +309,117 @@ class _HomePageState extends State<HomePage> {
                 ),
               ),
           ] else ...[
+            if (!_hideContinueBanner)
+              FutureBuilder<Map<String, dynamic>?>(
+                future: _continueReadingFuture,
+                builder: (context, snapshot) {
+                  final item = snapshot.data;
+                  final capRaw = item?['capitulos'];
+                  if (item == null || capRaw is! Map) {
+                    return const SizedBox.shrink();
+                  }
+                  final cap = Map<String, dynamic>.from(capRaw);
+                  final sagaTitulo =
+                      (cap['sagas'] as Map?)?['titulo'] as String?;
+                  final capTitulo = (cap['titulo'] as String?) ?? 'Capítulo';
+                  final pagina = (item['pagina_atual'] as int?) ?? 1;
+                  final driveFileId = (cap['drive_file_id'] as String?) ?? '';
+
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 20),
+                    child: Material(
+                      elevation: 4,
+                      borderRadius: BorderRadius.circular(16),
+                      color: theme.colorScheme.primaryContainer
+                          .withValues(alpha: 0.35),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(16),
+                        onTap: () async {
+                          await Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => ReaderPage(capitulo: cap),
+                            ),
+                          );
+                          _refresh();
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 52,
+                                height: 74,
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: ChapterCover(
+                                    driveFileId: driveFileId,
+                                    numero: cap['numero'],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Continuar leitura',
+                                      style:
+                                          theme.textTheme.labelMedium?.copyWith(
+                                        color: theme.colorScheme.primary,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      capTitulo,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.titleSmall
+                                          ?.copyWith(
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                    Text(
+                                      '${sagaTitulo != null ? '$sagaTitulo • ' : ''}Parou na pág. $pagina',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                        color:
+                                            theme.colorScheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              FilledButton.tonal(
+                                onPressed: () async {
+                                  await Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) =>
+                                          ReaderPage(capitulo: cap),
+                                    ),
+                                  );
+                                  _refresh();
+                                },
+                                child: const Text('Continuar'),
+                              ),
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                icon: const Icon(Icons.close_rounded, size: 18),
+                                onPressed: () =>
+                                    setState(() => _hideContinueBanner = true),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
             FutureBuilder<List<Map<String, dynamic>>>(
               future: _recomendacoesFuture,
               builder: (context, snapshot) {
