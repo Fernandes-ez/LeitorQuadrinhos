@@ -6,7 +6,7 @@ void main() {
       (WidgetTester tester) async {
     await tester.pumpWidget(const LeitorQuadrinhosApp());
 
-    expect(find.text('Clube de Quadrinhos'), findsOneWidget);
+    expect(find.text('Alexandria Comics'), findsOneWidget);
     expect(find.text('Entrar'), findsOneWidget);
     expect(find.textContaining('Cadastrar'), findsNothing);
   });

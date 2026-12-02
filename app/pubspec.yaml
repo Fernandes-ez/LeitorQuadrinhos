@@ -43,6 +43,7 @@ dependencies:
   path_provider: ^2.1.6
   shared_preferences: ^2.5.6
   syncfusion_flutter_pdfviewer: ^35.2.15
+  google_fonts: ^9.0.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -64,6 +65,8 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+  assets:
+    - assets/icon/alexandria_logo.png
 
   # To add assets to your application, add an assets section, like this:
   # assets:

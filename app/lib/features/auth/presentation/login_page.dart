@@ -97,10 +97,10 @@ class _LoginPageState extends State<LoginPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Center(child: ClubEmblem(size: 72)),
+                      const Center(child: ClubEmblem(size: 80)),
                       const SizedBox(height: 20),
                       Text(
-                        'Clube de Quadrinhos',
+                        'Alexandria Comics',
                         textAlign: TextAlign.center,
                         style: theme.textTheme.headlineSmall?.copyWith(
                           fontWeight: FontWeight.w800,

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 
 /// Paleta editorial escura para leitura de quadrinhos e mangás.
 class AppTheme {
@@ -46,17 +47,63 @@ class AppTheme {
       onError: Colors.white,
     );
 
+    final bodyFont = GoogleFonts.plusJakartaSans().fontFamily;
+    final displayFont = GoogleFonts.spaceGrotesk().fontFamily;
+
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
       colorScheme: scheme,
       scaffoldBackgroundColor: bgInk,
-      appBarTheme: const AppBarTheme(
+      fontFamily: bodyFont,
+      textTheme: ThemeData.dark().textTheme.apply(
+            fontFamily: bodyFont,
+            bodyColor: textPrimary,
+            displayColor: textPrimary,
+          ).copyWith(
+        headlineLarge: TextStyle(
+          fontFamily: displayFont,
+          color: textPrimary,
+          fontSize: 30,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.6,
+        ),
+        headlineMedium: TextStyle(
+          fontFamily: displayFont,
+          color: textPrimary,
+          fontSize: 24,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.5,
+        ),
+        headlineSmall: TextStyle(
+          fontFamily: displayFont,
+          color: textPrimary,
+          fontSize: 21,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.4,
+        ),
+        titleLarge: TextStyle(
+          fontFamily: displayFont,
+          color: textPrimary,
+          fontSize: 19,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.3,
+        ),
+        titleMedium: TextStyle(
+          fontFamily: displayFont,
+          color: textPrimary,
+          fontSize: 16,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.2,
+        ),
+      ),
+      appBarTheme: AppBarTheme(
         backgroundColor: bgInk,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         centerTitle: false,
         titleTextStyle: TextStyle(
+          fontFamily: displayFont,
           color: textPrimary,
           fontSize: 19,
           fontWeight: FontWeight.w700,

@@ -41,7 +41,7 @@ class _LeitorQuadrinhosAppState extends State<LeitorQuadrinhosApp> {
       valueListenable: _accentColor,
       builder: (context, accent, _) {
         return MaterialApp(
-          title: 'Clube de Quadrinhos',
+          title: 'Alexandria Comics',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.dark(accentColor: accent),
           home: AuthGate(
