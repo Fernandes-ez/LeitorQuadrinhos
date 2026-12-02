@@ -17,6 +17,7 @@ create table public.editoras (
   nome text not null,
   logo_drive_id text,
   cor_destaque text default '#E62429',
+  tipo text not null default 'hq' check (tipo in ('hq', 'manga')),
   ordem_exibicao int default 1,
   criado_em timestamp with time zone default now()
 );

@@ -16,11 +16,31 @@ class _AdminPageState extends State<AdminPage> {
   bool _scanning = false;
   String? _scanResult;
   late Future<List<PerfilUsuario>> _perfisFuture;
+  late Future<List<Map<String, dynamic>>> _editorasFuture;
 
   @override
   void initState() {
     super.initState();
     _perfisFuture = _loadPerfis();
+    _editorasFuture = _loadEditoras();
+  }
+
+  Future<List<Map<String, dynamic>>> _loadEditoras() async {
+    final rows = await _client
+        .from('editoras')
+        .select('id, nome, tipo')
+        .order('ordem_exibicao', ascending: true)
+        .order('nome', ascending: true);
+    return (rows as List<dynamic>)
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+  }
+
+  Future<void> _setEditoraTipo(String editoraId, String tipo) async {
+    await _client.from('editoras').update({'tipo': tipo}).eq('id', editoraId);
+    if (mounted) {
+      setState(() => _editorasFuture = _loadEditoras());
+    }
   }
 
   Future<List<PerfilUsuario>> _loadPerfis() async {
@@ -48,6 +68,7 @@ class _AdminPageState extends State<AdminPage> {
           _scanResult =
               'Escaneado: ${c['editoras']} editora(s), ${c['personagens']} personagem(ns), '
               '${c['sagas']} saga(s), ${c['capitulos']} capítulo(s).';
+          _editorasFuture = _loadEditoras();
         });
       } else {
         setState(() => _scanResult = 'Escaneamento concluído.');
@@ -270,6 +291,52 @@ class _AdminPageState extends State<AdminPage> {
                 ],
               ),
             ),
+          ),
+          const SizedBox(height: 20),
+          Text(
+            'Classificação das Editoras',
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 8),
+          FutureBuilder<List<Map<String, dynamic>>>(
+            future: _editorasFuture,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done) {
+                return const SizedBox.shrink();
+              }
+              if (snapshot.hasError) {
+                return Text(
+                  'Rode a migration 20261202_add_editora_tipo.sql no Supabase para classificar HQs e Mangás.',
+                  style: TextStyle(color: theme.colorScheme.error),
+                );
+              }
+              final editoras = snapshot.data ?? const [];
+              if (editoras.isEmpty) {
+                return const Text('Nenhuma editora escaneada ainda.');
+              }
+              return Column(
+                children: editoras.map((ed) {
+                  final tipo = (ed['tipo'] as String?) ?? 'hq';
+                  return Card(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    child: ListTile(
+                      title: Text((ed['nome'] as String?) ?? 'Editora'),
+                      trailing: SegmentedButton<String>(
+                        segments: const [
+                          ButtonSegment(value: 'hq', label: Text('HQ')),
+                          ButtonSegment(value: 'manga', label: Text('Mangá')),
+                        ],
+                        selected: {tipo},
+                        onSelectionChanged: (sel) =>
+                            _setEditoraTipo(ed['id'] as String, sel.first),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              );
+            },
           ),
           const SizedBox(height: 20),
           Row(

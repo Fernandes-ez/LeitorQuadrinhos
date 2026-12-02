@@ -192,8 +192,9 @@ class _HomePageState extends State<HomePage> {
   @override
   Widget build(BuildContext context) {
     final title = switch (_tabIndex) {
-      0 => 'Olá, ${widget.perfil.nome}',
-      1 => 'Meus Favoritos',
+      0 => 'HQs • ${widget.perfil.nome}',
+      1 => 'Mangás • ${widget.perfil.nome}',
+      2 => 'Meus Favoritos',
       _ => 'Meu Perfil',
     };
 
@@ -215,8 +216,9 @@ class _HomePageState extends State<HomePage> {
         ],
       ),
       body: switch (_tabIndex) {
-        0 => _buildExploreTab(context),
-        1 => const FavoritosPage(),
+        0 => _buildExploreTab(context, tipo: 'hq'),
+        1 => _buildExploreTab(context, tipo: 'manga'),
+        2 => const FavoritosPage(),
         _ => ProfilePage(perfil: widget.perfil),
       },
       bottomNavigationBar: NavigationBar(
@@ -224,9 +226,14 @@ class _HomePageState extends State<HomePage> {
         onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
         destinations: const [
           NavigationDestination(
-            icon: Icon(Icons.explore_outlined),
-            selectedIcon: Icon(Icons.explore_rounded),
-            label: 'Explorar',
+            icon: Icon(Icons.menu_book_outlined),
+            selectedIcon: Icon(Icons.menu_book_rounded),
+            label: 'HQs',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.auto_stories_outlined),
+            selectedIcon: Icon(Icons.auto_stories_rounded),
+            label: 'Mangás',
           ),
           NavigationDestination(
             icon: Icon(Icons.favorite_outline_rounded),
@@ -243,8 +250,9 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _buildExploreTab(BuildContext context) {
+  Widget _buildExploreTab(BuildContext context, {required String tipo}) {
     final theme = Theme.of(context);
+    final isManga = tipo == 'manga';
 
     return RefreshIndicator(
       onRefresh: () async => _refresh(),
@@ -489,7 +497,7 @@ class _HomePageState extends State<HomePage> {
               },
             ),
             Text(
-              'Editoras',
+              isManga ? 'Mangás' : 'Editoras de HQs',
               style: theme.textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.bold,
               ),
@@ -508,14 +516,21 @@ class _HomePageState extends State<HomePage> {
                   return Text('Erro: ${snapshot.error}');
                 }
 
-                final editoras = snapshot.data ?? const [];
+                final allEditoras = snapshot.data ?? const [];
+                final editoras = allEditoras
+                    .where((e) => ((e['tipo'] as String?) ?? 'hq') == tipo)
+                    .toList();
                 if (editoras.isEmpty) {
                   return Padding(
                     padding: const EdgeInsets.symmetric(vertical: 24),
                     child: Text(
                       widget.perfil.isAdmin
-                          ? 'Nenhuma editora sincronizada ainda. Abra o Painel Admin e clique em "Escanear Google Drive".'
-                          : 'O catálogo ainda está vazio.',
+                          ? isManga
+                              ? 'Nenhuma pasta marcada como Mangá ainda. Vá em Painel Admin → Classificação das Editoras.'
+                              : 'Nenhuma editora sincronizada ainda. Abra o Painel Admin e clique em "Escanear Google Drive".'
+                          : isManga
+                              ? 'Nenhum mangá disponível ainda.'
+                              : 'O catálogo de HQs ainda está vazio.',
                       textAlign: TextAlign.center,
                     ),
                   );
