@@ -44,6 +44,8 @@ class LazyCbzBook {
 
   int get pageCount => _entries.length;
 
+  Uint8List? getCachedPage(int index) => _pageCache[index];
+
   Uint8List getPageSync(int index) {
     final cached = _pageCache[index];
     if (cached != null) return cached;
@@ -55,16 +57,16 @@ class LazyCbzBook {
   Future<Uint8List> getPage(int index) async {
     final cached = _pageCache[index];
     if (cached != null) {
-      _prewarm(index);
+      prewarmAround(index);
       return cached;
     }
     final bytes = await Future<Uint8List>.microtask(() => getPageSync(index));
-    _prewarm(index);
+    prewarmAround(index);
     return bytes;
   }
 
-  void _prewarm(int currentIndex) {
-    for (final next in [currentIndex + 1, currentIndex + 2]) {
+  void prewarmAround(int currentIndex) {
+    for (final next in [currentIndex - 1, currentIndex + 1, currentIndex + 2]) {
       if (next >= 0 && next < _entries.length && !_pageCache.containsKey(next)) {
         Future<void>.microtask(() {
           if (!_pageCache.containsKey(next)) {

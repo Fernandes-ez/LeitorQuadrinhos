@@ -77,6 +77,8 @@ class _ReaderPageState extends State<ReaderPage> {
             return;
           }
           final initial = savedPage.clamp(1, book.pageCount);
+          book.getPageSync(initial - 1);
+          book.prewarmAround(initial - 1);
           _pageController = PageController(initialPage: initial - 1);
           setState(() {
             _comic = comic;
@@ -425,6 +427,7 @@ class _ReaderPageState extends State<ReaderPage> {
 
     return PageView.builder(
       controller: _pageController,
+      allowImplicitScrolling: true,
       physics: _isZoomed
           ? const NeverScrollableScrollPhysics()
           : const PageScrollPhysics(),
@@ -489,6 +492,16 @@ class _LazyCbzImageState extends State<_LazyCbzImage> {
 
   @override
   Widget build(BuildContext context) {
+    final syncBytes = widget.book.getCachedPage(widget.index);
+    if (syncBytes != null) {
+      widget.book.prewarmAround(widget.index);
+      return Image.memory(
+        syncBytes,
+        fit: widget.fit,
+        gaplessPlayback: true,
+      );
+    }
+
     return FutureBuilder<Uint8List>(
       future: _future,
       builder: (context, snapshot) {
@@ -536,7 +549,7 @@ class _FocalZoomContainerState extends State<_FocalZoomContainer>
     super.initState();
     _animController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 220),
+      duration: const Duration(milliseconds: 300),
     )..addListener(() {
         if (_animation != null) {
           _transformController.value = _animation!.value;
@@ -561,9 +574,16 @@ class _FocalZoomContainerState extends State<_FocalZoomContainer>
       zoomingIn = false;
     } else {
       final pos = _doubleTapDetails?.localPosition ?? Offset.zero;
+      final size = context.size ?? Size.zero;
       const scale = 2.5;
+      var dx = -pos.dx * (scale - 1);
+      var dy = -pos.dy * (scale - 1);
+      if (size.width > 0 && size.height > 0) {
+        dx = dx.clamp(-size.width * (scale - 1), 0.0);
+        dy = dy.clamp(-size.height * (scale - 1), 0.0);
+      }
       target = Matrix4.identity()
-        ..translateByDouble(-pos.dx * (scale - 1), -pos.dy * (scale - 1), 0, 1)
+        ..translateByDouble(dx, dy, 0, 1)
         ..scaleByDouble(scale, scale, scale, 1);
       zoomingIn = true;
     }
@@ -572,7 +592,7 @@ class _FocalZoomContainerState extends State<_FocalZoomContainer>
       begin: _transformController.value,
       end: target,
     ).animate(
-      CurvedAnimation(parent: _animController, curve: Curves.easeOutCubic),
+      CurvedAnimation(parent: _animController, curve: Curves.easeOutQuart),
     );
     _animController.forward(from: 0);
     widget.onZoomChanged(zoomingIn);
@@ -588,6 +608,7 @@ class _FocalZoomContainerState extends State<_FocalZoomContainer>
         transformationController: _transformController,
         minScale: 1.0,
         maxScale: 4.0,
+        interactionEndFrictionCoefficient: 0.000005,
         onInteractionEnd: (_) {
           final zoomed = _transformController.value.getMaxScaleOnAxis() > 1.05;
           widget.onZoomChanged(zoomed);
