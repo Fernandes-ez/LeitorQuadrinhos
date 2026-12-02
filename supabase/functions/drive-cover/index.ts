@@ -34,7 +34,7 @@ async function fetchDriveRange(
   accessToken: string,
   fileId: string,
   rangeHeader: string,
-): Promise<Uint8Array | null> {
+): Promise<{ bytes: Uint8Array; totalSize: number | null } | null> {
   const res = await fetch(
     `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`,
     {
@@ -45,7 +45,13 @@ async function fetchDriveRange(
     },
   );
   if (!res.ok && res.status !== 206) return null;
-  return new Uint8Array(await res.arrayBuffer());
+  const contentRange = res.headers.get('Content-Range');
+  let totalSize: number | null = null;
+  if (contentRange) {
+    const match = contentRange.match(/\/(\d+)$/);
+    if (match) totalSize = Number.parseInt(match[1], 10);
+  }
+  return { bytes: new Uint8Array(await res.arrayBuffer()), totalSize };
 }
 
 /**
@@ -102,8 +108,16 @@ async function extractFromPrefix(
 async function extractViaCentralDirectory(
   accessToken: string,
   fileId: string,
+  totalSize: number | null,
 ): Promise<{ data: Uint8Array; mime: string } | null> {
-  const tail = await fetchDriveRange(accessToken, fileId, 'bytes=-65536');
+  if (!totalSize || totalSize < 22) return null;
+  const tailStart = Math.max(0, totalSize - 65536);
+  const tailRes = await fetchDriveRange(
+    accessToken,
+    fileId,
+    `bytes=${tailStart}-${totalSize - 1}`,
+  );
+  const tail = tailRes?.bytes;
   if (!tail || tail.length < 22) return null;
 
   const view = new DataView(tail.buffer, tail.byteOffset, tail.byteLength);
@@ -122,11 +136,12 @@ async function extractViaCentralDirectory(
   const cdOffset = view.getUint32(eocdOffset + 16, true);
   if (cdSize === 0 || cdSize > 2_000_000) return null;
 
-  const cdBytes = await fetchDriveRange(
+  const cdRes = await fetchDriveRange(
     accessToken,
     fileId,
     `bytes=${cdOffset}-${cdOffset + cdSize - 1}`,
   );
+  const cdBytes = cdRes?.bytes;
   if (!cdBytes) return null;
 
   const cdView = new DataView(
@@ -172,11 +187,12 @@ async function extractViaCentralDirectory(
   if (!bestEntry) return null;
 
   // Baixa exatamente o header local + bytes comprimidos da 1ª imagem
-  const chunk = await fetchDriveRange(
+  const chunkRes = await fetchDriveRange(
     accessToken,
     fileId,
     `bytes=${bestEntry.localOffset}-${bestEntry.localOffset + 30 + 512 + bestEntry.compSize - 1}`,
   );
+  const chunk = chunkRes?.bytes;
   if (!chunk || chunk.length < 30) return null;
 
   const lv = new DataView(chunk.buffer, chunk.byteOffset, chunk.byteLength);
@@ -225,15 +241,19 @@ Deno.serve(async (req) => {
     }
 
     const accessToken = await getGoogleAccessToken(getServiceAccount());
-    const prefix = await fetchDriveRange(
+    const prefixRes = await fetchDriveRange(
       accessToken,
       fileId,
       'bytes=0-1048575',
     );
 
-    let image = prefix ? await extractFromPrefix(prefix) : null;
+    let image = prefixRes ? await extractFromPrefix(prefixRes.bytes) : null;
     if (!image) {
-      image = await extractViaCentralDirectory(accessToken, fileId);
+      image = await extractViaCentralDirectory(
+        accessToken,
+        fileId,
+        prefixRes?.totalSize ?? null,
+      );
     }
 
     if (!image) {

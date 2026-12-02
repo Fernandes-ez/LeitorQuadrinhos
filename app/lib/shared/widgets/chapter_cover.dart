@@ -39,9 +39,13 @@ class ChapterCover extends StatefulWidget {
           ),
         );
         final data = response.data;
-        if (data == null || data.isEmpty) return null;
+        if (data == null || data.isEmpty) {
+          _cache.remove(fileId);
+          return null;
+        }
         return Uint8List.fromList(data);
       } catch (_) {
+        _cache.remove(fileId);
         return null;
       }
     });
