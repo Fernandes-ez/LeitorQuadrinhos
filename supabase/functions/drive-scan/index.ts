@@ -59,6 +59,42 @@ function findImageId(items: DriveItem[], prefix: string): string | null {
   return found?.id ?? null;
 }
 
+const COMIC_EXTENSIONS = ['.cbz', '.cbr', '.pdf', '.zip'];
+
+function isComicFile(item: DriveItem): boolean {
+  if (item.mimeType === FOLDER_MIME) return false;
+  const lower = item.name.toLowerCase();
+  return COMIC_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
+
+function stripComicExtension(filename: string): string {
+  return filename.replace(/\.(cbz|cbr|pdf|zip)$/i, '');
+}
+
+async function listComicFilesRecursive(
+  accessToken: string,
+  folderId: string,
+  depth = 0,
+): Promise<{ items: DriveItem[]; comics: DriveItem[] }> {
+  const items = await listFolderChildren(accessToken, folderId);
+  const comics = items.filter(isComicFile);
+
+  // Suporta subpastas dentro da saga (ex: Volumes) até 2 níveis extras
+  if (depth < 2) {
+    const subfolders = items.filter((i) => i.mimeType === FOLDER_MIME);
+    for (const sub of subfolders) {
+      const nested = await listComicFilesRecursive(
+        accessToken,
+        sub.id,
+        depth + 1,
+      );
+      comics.push(...nested.comics);
+    }
+  }
+
+  return { items, comics };
+}
+
 function parseChapterNumber(filename: string, fallbackIndex: number): number {
   const match = filename.match(/(\d+)/);
   if (match) {
@@ -164,10 +200,8 @@ Deno.serve(async (req) => {
         );
 
         for (const sagaFolder of sagaFolders) {
-          const sagaItems = await listFolderChildren(
-            accessToken,
-            sagaFolder.id,
-          );
+          const { items: sagaItems, comics: rawComics } =
+              await listComicFilesRecursive(accessToken, sagaFolder.id);
           const capaId = findImageId(sagaItems, 'capa.');
 
           const { data: sagaRow, error: saErr } = await adminClient
@@ -187,19 +221,15 @@ Deno.serve(async (req) => {
           if (saErr) throw saErr;
           counts.sagas++;
 
-          // Capítulos (.cbz)
-          const cbzFiles = sagaItems
-            .filter(
-              (i) =>
-                i.mimeType !== FOLDER_MIME &&
-                i.name.toLowerCase().endsWith('.cbz'),
-            )
-            .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+          // Capítulos (.cbz, .cbr, .pdf, .zip)
+          const cbzFiles = rawComics.sort((a, b) =>
+            a.name.localeCompare(b.name, undefined, { numeric: true })
+          );
 
           for (let idx = 0; idx < cbzFiles.length; idx++) {
             const cbz = cbzFiles[idx];
             const numero = parseChapterNumber(cbz.name, idx + 1);
-            const titulo = cbz.name.replace(/\.cbz$/i, '');
+            const titulo = stripComicExtension(cbz.name);
 
             const { error: capErr } = await adminClient
               .from('capitulos')
