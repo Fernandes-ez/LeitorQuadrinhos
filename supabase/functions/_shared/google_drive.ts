@@ -47,10 +47,17 @@ function pemToArrayBuffer(pem: string): ArrayBuffer {
   return bytes.buffer;
 }
 
+let cachedAccessToken: string | null = null;
+let cachedTokenExpiresAt = 0;
+
 export async function getGoogleAccessToken(
   sa: ServiceAccount,
 ): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
+  if (cachedAccessToken && now < cachedTokenExpiresAt - 120) {
+    return cachedAccessToken;
+  }
+
   const header = base64UrlEncode(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
   const claim = base64UrlEncode(
     JSON.stringify({
@@ -94,7 +101,9 @@ export async function getGoogleAccessToken(
   }
 
   const data = await res.json();
-  return data.access_token as string;
+  cachedAccessToken = data.access_token as string;
+  cachedTokenExpiresAt = now + ((data.expires_in as number | undefined) ?? 3600);
+  return cachedAccessToken;
 }
 
 export async function requireAuthenticatedPerfil(req: Request) {

@@ -19,40 +19,73 @@ class UnsupportedComicFormatException implements Exception {
   String toString() => message;
 }
 
-List<Uint8List> _extractCbzPagesInIsolate(Uint8List bytes) {
-  if (bytes.length >= 4 &&
-      bytes[0] == 0x25 &&
-      bytes[1] == 0x50 &&
-      bytes[2] == 0x44 &&
-      bytes[3] == 0x46) {
-    throw const UnsupportedComicFormatException(
-      'Este arquivo está em formato PDF. O leitor de PDF será adicionado na próxima atualização.',
-    );
-  }
-  if (bytes.length >= 4 &&
-      bytes[0] == 0x52 &&
-      bytes[1] == 0x61 &&
-      bytes[2] == 0x72 &&
-      bytes[3] == 0x21) {
-    throw const UnsupportedComicFormatException(
-      'Este arquivo está em formato CBR (RAR). Converta para CBZ/ZIP para ler no app.',
-    );
+sealed class LoadedComic {
+  const LoadedComic();
+}
+
+class CbzComic extends LoadedComic {
+  const CbzComic(this.book);
+  final LazyCbzBook book;
+}
+
+class PdfComic extends LoadedComic {
+  const PdfComic(this.bytes);
+  final Uint8List bytes;
+}
+
+/// Decodifica o índice do ZIP e extrai páginas individuais sob demanda
+/// (com pré-aquecimento das próximas páginas).
+class LazyCbzBook {
+  LazyCbzBook._(this._entries);
+
+  final List<ArchiveFile> _entries;
+  final Map<int, Uint8List> _pageCache = {};
+
+  int get pageCount => _entries.length;
+
+  Uint8List getPageSync(int index) {
+    final cached = _pageCache[index];
+    if (cached != null) return cached;
+    final bytes = Uint8List.fromList(_entries[index].content as List<int>);
+    _pageCache[index] = bytes;
+    return bytes;
   }
 
-  final archive = ZipDecoder().decodeBytes(bytes);
+  Future<Uint8List> getPage(int index) async {
+    final cached = _pageCache[index];
+    if (cached != null) {
+      _prewarm(index);
+      return cached;
+    }
+    final bytes = await Future<Uint8List>.microtask(() => getPageSync(index));
+    _prewarm(index);
+    return bytes;
+  }
+
+  void _prewarm(int currentIndex) {
+    for (final next in [currentIndex + 1, currentIndex + 2]) {
+      if (next >= 0 && next < _entries.length && !_pageCache.containsKey(next)) {
+        Future<void>.microtask(() {
+          if (!_pageCache.containsKey(next)) {
+            getPageSync(next);
+          }
+        });
+      }
+    }
+  }
+}
+
+List<ArchiveFile> _decodeZipIndexInIsolate(Uint8List bytes) {
+  final archive = ZipDecoder().decodeBytes(bytes, verify: false);
   const imageExts = ['.jpg', '.jpeg', '.png', '.webp', '.gif'];
 
-  final imageFiles = archive.files.where((f) {
+  return archive.files.where((f) {
     if (!f.isFile) return false;
     final lower = f.name.toLowerCase();
     if (lower.contains('__macosx')) return false;
     return imageExts.any((ext) => lower.endsWith(ext));
   }).toList()
     ..sort((a, b) => _naturalCompare(a.name, b.name));
-
-  return imageFiles
-      .map((f) => Uint8List.fromList(f.content as List<int>))
-      .toList();
 }
 
 int _naturalCompare(String a, String b) {
@@ -133,7 +166,7 @@ class ComicReaderService {
     return bytes;
   }
 
-  Future<List<Uint8List>> loadChapterPages({
+  Future<LoadedComic> loadChapter({
     required String capituloId,
     required String driveFileId,
     required void Function(double progress) onProgress,
@@ -143,7 +176,27 @@ class ComicReaderService {
       driveFileId: driveFileId,
       onProgress: onProgress,
     );
-    return compute(_extractCbzPagesInIsolate, bytes);
+
+    if (bytes.length >= 4 &&
+        bytes[0] == 0x25 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x44 &&
+        bytes[3] == 0x46) {
+      return PdfComic(bytes);
+    }
+
+    if (bytes.length >= 4 &&
+        bytes[0] == 0x52 &&
+        bytes[1] == 0x61 &&
+        bytes[2] == 0x72 &&
+        bytes[3] == 0x21) {
+      throw const UnsupportedComicFormatException(
+        'Este arquivo está em formato CBR (RAR). Use o script scripts/convert_cbr_to_cbz.py para converter para CBZ.',
+      );
+    }
+
+    final entries = await compute(_decodeZipIndexInIsolate, bytes);
+    return CbzComic(LazyCbzBook._(entries));
   }
 
   /// Pré-carrega o próximo capítulo em segundo plano para abertura instantânea.
