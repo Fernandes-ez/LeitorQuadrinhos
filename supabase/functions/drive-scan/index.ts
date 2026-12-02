@@ -224,6 +224,47 @@ Deno.serve(async (req) => {
         if (peErr) throw peErr;
         counts.personagens++;
 
+        // Arquivos direto no nível 2 (comum em Mangás: Editora -> Obra -> capítulos)
+        const directComics = personagemItems
+          .filter(isComicFile)
+          .sort((a, b) =>
+            a.name.localeCompare(b.name, undefined, { numeric: true })
+          );
+
+        if (directComics.length > 0) {
+          const { data: directSagaRow, error: dsErr } = await adminClient
+            .from('sagas')
+            .upsert(
+              {
+                personagem_id: personagemRow.id,
+                drive_folder_id: personagemFolder.id,
+                titulo: personagemFolder.name,
+                capa_drive_id: iconeId,
+              },
+              { onConflict: 'drive_folder_id' },
+            )
+            .select('id')
+            .single();
+
+          if (dsErr) throw dsErr;
+          counts.sagas++;
+
+          const capRows = directComics.map((cbz, idx) => ({
+            saga_id: directSagaRow.id,
+            drive_file_id: cbz.id,
+            numero: parseChapterNumber(cbz.name, idx + 1),
+            titulo: stripComicExtension(cbz.name),
+            tamanho_bytes: cbz.size ? Number(cbz.size) : null,
+          }));
+
+          const { error: capErr } = await adminClient
+            .from('capitulos')
+            .upsert(capRows, { onConflict: 'drive_file_id' });
+
+          if (capErr) throw capErr;
+          counts.capitulos += capRows.length;
+        }
+
         // Nível 3: Sagas / Arcos
         const sagaFolders = personagemItems.filter(
           (i) => i.mimeType === FOLDER_MIME,
