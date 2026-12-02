@@ -3,7 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../auth/data/device_service.dart';
 
-/// Painel exclusivo do administrador: escaneador do Drive e gestão de aparelhos.
+/// Painel exclusivo do administrador: escaneador do Drive, criação de membros e aparelhos.
 class AdminPage extends StatefulWidget {
   const AdminPage({super.key});
 
@@ -53,12 +53,158 @@ class _AdminPageState extends State<AdminPage> {
         setState(() => _scanResult = 'Escaneamento concluído.');
       }
     } on FunctionException catch (e) {
-      setState(() => _scanResult = 'Erro na Edge Function: ${e.details ?? e.reasonPhrase}');
+      setState(
+        () => _scanResult =
+            'Erro na Edge Function: ${e.details ?? e.reasonPhrase}',
+      );
     } catch (e) {
       setState(() => _scanResult = 'Erro ao escanear Drive: $e');
     } finally {
       if (mounted) setState(() => _scanning = false);
     }
+  }
+
+  Future<void> _showCreateUserDialog() async {
+    final formKey = GlobalKey<FormState>();
+    final nomeCtrl = TextEditingController();
+    final emailCtrl = TextEditingController();
+    final senhaCtrl = TextEditingController();
+    final limiteCtrl = TextEditingController(text: '1');
+    var isAdmin = false;
+    var submitting = false;
+    String? errorText;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Novo Membro'),
+          content: SingleChildScrollView(
+            child: Form(
+              key: formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    controller: nomeCtrl,
+                    decoration: const InputDecoration(labelText: 'Nome'),
+                    validator: (v) =>
+                        (v == null || v.trim().isEmpty) ? 'Informe o nome' : null,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: emailCtrl,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(labelText: 'E-mail'),
+                    validator: (v) => (v == null || !v.contains('@'))
+                        ? 'E-mail inválido'
+                        : null,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: senhaCtrl,
+                    obscureText: true,
+                    decoration: const InputDecoration(labelText: 'Senha'),
+                    validator: (v) => (v == null || v.length < 6)
+                        ? 'Mínimo 6 caracteres'
+                        : null,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: limiteCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Limite de aparelhos',
+                    ),
+                    validator: (v) {
+                      final n = int.tryParse(v ?? '');
+                      if (n == null || n < 1) return 'Informe >= 1';
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Administrador'),
+                    value: isAdmin,
+                    onChanged: (v) => setDialogState(() => isAdmin = v),
+                  ),
+                  if (errorText != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      errorText!,
+                      style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: submitting ? null : () => Navigator.of(ctx).pop(),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: submitting
+                  ? null
+                  : () async {
+                      if (!(formKey.currentState?.validate() ?? false)) return;
+                      setDialogState(() {
+                        submitting = true;
+                        errorText = null;
+                      });
+                      try {
+                        await _client.functions.invoke(
+                          'admin-create-user',
+                          body: {
+                            'nome': nomeCtrl.text.trim(),
+                            'email': emailCtrl.text.trim(),
+                            'password': senhaCtrl.text,
+                            'limite_aparelhos':
+                                int.tryParse(limiteCtrl.text.trim()) ?? 1,
+                            'is_admin': isAdmin,
+                          },
+                        );
+                        if (ctx.mounted) Navigator.of(ctx).pop();
+                        if (mounted) {
+                          setState(() => _perfisFuture = _loadPerfis());
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'Membro "${nomeCtrl.text.trim()}" criado!',
+                              ),
+                            ),
+                          );
+                        }
+                      } on FunctionException catch (e) {
+                        final details = e.details;
+                        final msg = details is Map && details['error'] != null
+                            ? details['error'].toString()
+                            : (e.reasonPhrase ?? 'Erro ao criar usuário');
+                        setDialogState(() {
+                          errorText = msg;
+                          submitting = false;
+                        });
+                      } catch (e) {
+                        setDialogState(() {
+                          errorText = e.toString();
+                          submitting = false;
+                        });
+                      }
+                    },
+              child: submitting
+                  ? const SizedBox(
+                      height: 18,
+                      width: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('Criar'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _resetDevices(PerfilUsuario perfil) async {
@@ -98,7 +244,7 @@ class _AdminPageState extends State<AdminPage> {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Varre recursivamente Editora → Personagem → Saga → .cbz e atualiza o catálogo.',
+                    'Varre recursivamente Editora → Personagem → Saga → .cbz/.pdf/.cbr/.zip e atualiza o catálogo.',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -126,11 +272,22 @@ class _AdminPageState extends State<AdminPage> {
             ),
           ),
           const SizedBox(height: 20),
-          Text(
-            'Membros e Aparelhos',
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.bold,
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Membros e Aparelhos',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              FilledButton.tonalIcon(
+                onPressed: _showCreateUserDialog,
+                icon: const Icon(Icons.person_add_alt_1_rounded),
+                label: const Text('Novo Membro'),
+              ),
+            ],
           ),
           const SizedBox(height: 8),
           FutureBuilder<List<PerfilUsuario>>(
