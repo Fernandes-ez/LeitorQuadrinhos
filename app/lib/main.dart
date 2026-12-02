@@ -3,7 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'core/config/app_config.dart';
 import 'core/theme/app_theme.dart';
-import 'features/auth/presentation/login_page.dart';
+import 'features/auth/presentation/auth_gate.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -44,7 +44,9 @@ class _LeitorQuadrinhosAppState extends State<LeitorQuadrinhosApp> {
           title: 'Clube de Quadrinhos',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.dark(accentColor: accent),
-          home: const LoginPage(),
+          home: AuthGate(
+            onAccentColorChanged: (color) => _accentColor.value = color,
+          ),
         );
       },
     );

@@ -1,0 +1,234 @@
+import {
+  corsHeaders,
+  getGoogleAccessToken,
+  getServiceAccount,
+  requireAuthenticatedPerfil,
+} from '../_shared/google_drive.ts';
+
+interface DriveItem {
+  id: string;
+  name: string;
+  mimeType: string;
+  size?: string;
+}
+
+const FOLDER_MIME = 'application/vnd.google-apps.folder';
+
+async function listFolderChildren(
+  accessToken: string,
+  folderId: string,
+): Promise<DriveItem[]> {
+  const items: DriveItem[] = [];
+  let pageToken: string | undefined;
+
+  do {
+    const params = new URLSearchParams({
+      q: `'${folderId}' in parents and trashed = false`,
+      fields: 'nextPageToken, files(id, name, mimeType, size)',
+      pageSize: '1000',
+      supportsAllDrives: 'true',
+      includeItemsFromAllDrives: 'true',
+    });
+    if (pageToken) params.set('pageToken', pageToken);
+
+    const res = await fetch(
+      `https://www.googleapis.com/drive/v3/files?${params.toString()}`,
+      { headers: { Authorization: `Bearer ${accessToken}` } },
+    );
+
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`Drive API (${folderId}): ${res.status} ${errText}`);
+    }
+
+    const json = await res.json();
+    items.push(...((json.files ?? []) as DriveItem[]));
+    pageToken = json.nextPageToken as string | undefined;
+  } while (pageToken);
+
+  return items;
+}
+
+function findImageId(items: DriveItem[], prefix: string): string | null {
+  const lower = prefix.toLowerCase();
+  const found = items.find(
+    (item) =>
+      item.mimeType !== FOLDER_MIME &&
+      item.name.toLowerCase().startsWith(lower),
+  );
+  return found?.id ?? null;
+}
+
+function parseChapterNumber(filename: string, fallbackIndex: number): number {
+  const match = filename.match(/(\d+)/);
+  if (match) {
+    const parsed = Number.parseInt(match[1], 10);
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  return fallbackIndex;
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders });
+  }
+
+  try {
+    const auth = await requireAuthenticatedPerfil(req);
+    if ('error' in auth) {
+      return new Response(JSON.stringify({ error: auth.error }), {
+        status: auth.status,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (!auth.perfil.is_admin) {
+      return new Response(
+        JSON.stringify({ error: 'Apenas administradores podem escanear.' }),
+        {
+          status: 403,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        },
+      );
+    }
+
+    const rootFolderId = Deno.env.get('DRIVE_ROOT_FOLDER_ID');
+    if (!rootFolderId) {
+      throw new Error('Secret DRIVE_ROOT_FOLDER_ID não configurado.');
+    }
+
+    const accessToken = await getGoogleAccessToken(getServiceAccount());
+    const { adminClient } = auth;
+
+    const counts = { editoras: 0, personagens: 0, sagas: 0, capitulos: 0 };
+
+    // Nível 1: Editoras
+    const rootItems = await listFolderChildren(accessToken, rootFolderId);
+    const editoraFolders = rootItems.filter((i) => i.mimeType === FOLDER_MIME);
+
+    for (const editoraFolder of editoraFolders) {
+      const editoraItems = await listFolderChildren(
+        accessToken,
+        editoraFolder.id,
+      );
+      const logoId = findImageId(editoraItems, 'logo.');
+
+      const { data: editoraRow, error: edErr } = await adminClient
+        .from('editoras')
+        .upsert(
+          {
+            drive_folder_id: editoraFolder.id,
+            nome: editoraFolder.name,
+            logo_drive_id: logoId,
+          },
+          { onConflict: 'drive_folder_id' },
+        )
+        .select('id')
+        .single();
+
+      if (edErr) throw edErr;
+      counts.editoras++;
+
+      // Nível 2: Personagens / Franquias
+      const personagemFolders = editoraItems.filter(
+        (i) => i.mimeType === FOLDER_MIME,
+      );
+
+      for (const personagemFolder of personagemFolders) {
+        const personagemItems = await listFolderChildren(
+          accessToken,
+          personagemFolder.id,
+        );
+        const iconeId = findImageId(personagemItems, 'icone.');
+
+        const { data: personagemRow, error: peErr } = await adminClient
+          .from('personagens')
+          .upsert(
+            {
+              editora_id: editoraRow.id,
+              drive_folder_id: personagemFolder.id,
+              nome: personagemFolder.name,
+              icone_drive_id: iconeId,
+            },
+            { onConflict: 'drive_folder_id' },
+          )
+          .select('id')
+          .single();
+
+        if (peErr) throw peErr;
+        counts.personagens++;
+
+        // Nível 3: Sagas / Arcos
+        const sagaFolders = personagemItems.filter(
+          (i) => i.mimeType === FOLDER_MIME,
+        );
+
+        for (const sagaFolder of sagaFolders) {
+          const sagaItems = await listFolderChildren(
+            accessToken,
+            sagaFolder.id,
+          );
+          const capaId = findImageId(sagaItems, 'capa.');
+
+          const { data: sagaRow, error: saErr } = await adminClient
+            .from('sagas')
+            .upsert(
+              {
+                personagem_id: personagemRow.id,
+                drive_folder_id: sagaFolder.id,
+                titulo: sagaFolder.name,
+                capa_drive_id: capaId,
+              },
+              { onConflict: 'drive_folder_id' },
+            )
+            .select('id')
+            .single();
+
+          if (saErr) throw saErr;
+          counts.sagas++;
+
+          // Capítulos (.cbz)
+          const cbzFiles = sagaItems
+            .filter(
+              (i) =>
+                i.mimeType !== FOLDER_MIME &&
+                i.name.toLowerCase().endsWith('.cbz'),
+            )
+            .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+
+          for (let idx = 0; idx < cbzFiles.length; idx++) {
+            const cbz = cbzFiles[idx];
+            const numero = parseChapterNumber(cbz.name, idx + 1);
+            const titulo = cbz.name.replace(/\.cbz$/i, '');
+
+            const { error: capErr } = await adminClient
+              .from('capitulos')
+              .upsert(
+                {
+                  saga_id: sagaRow.id,
+                  drive_file_id: cbz.id,
+                  numero,
+                  titulo,
+                  tamanho_bytes: cbz.size ? Number(cbz.size) : null,
+                },
+                { onConflict: 'drive_file_id' },
+              );
+
+            if (capErr) throw capErr;
+            counts.capitulos++;
+          }
+        }
+      }
+    }
+
+    return new Response(JSON.stringify({ ok: true, counts }), {
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return new Response(JSON.stringify({ error: message }), {
+      status: 500,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+});
