@@ -7,6 +7,7 @@ Widget buildPlatformPdfViewer({
   required Uint8List bytes,
   required String? localPath,
   required PdfViewerController controller,
+  required bool horizontalPaging,
   required VoidCallback onTap,
   required void Function(int totalPages) onLoaded,
   required void Function(int newPage) onPageChanged,
@@ -14,6 +15,13 @@ Widget buildPlatformPdfViewer({
   return SfPdfViewer.memory(
     bytes,
     controller: controller,
+    scrollDirection: horizontalPaging
+        ? PdfScrollDirection.horizontal
+        : PdfScrollDirection.vertical,
+    pageLayoutMode: horizontalPaging
+        ? PdfPageLayoutMode.single
+        : PdfPageLayoutMode.continuous,
+    enableTextSelection: false,
     maxZoomLevel: 3.0,
     enableDoubleTapZooming: true,
     pageSpacing: 4,

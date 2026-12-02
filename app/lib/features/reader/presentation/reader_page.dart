@@ -135,34 +135,36 @@ class _ReaderPageState extends State<ReaderPage> {
     showModalBottomSheet<void>(
       context: context,
       builder: (ctx) {
-        if (_bookmarks.isEmpty) {
-          return const Padding(
-            padding: EdgeInsets.all(24),
-            child: Text('Nenhuma página marcada neste capítulo.'),
-          );
-        }
-        return ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.all(16),
-          children: [
-            Text(
-              'Marcadores',
-              style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
-            ),
-            const SizedBox(height: 8),
-            ..._bookmarks.map(
-              (page) => ListTile(
-                leading: const Icon(Icons.bookmark_rounded),
-                title: Text('Página $page'),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  _jumpToPage(page, mode);
-                },
-              ),
-            ),
-          ],
+        return SafeArea(
+          top: false,
+          child: _bookmarks.isEmpty
+              ? const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text('Nenhuma página marcada neste capítulo.'),
+                )
+              : ListView(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+                  children: [
+                    Text(
+                      'Marcadores',
+                      style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.bold,
+                          ),
+                    ),
+                    const SizedBox(height: 8),
+                    ..._bookmarks.map(
+                      (page) => ListTile(
+                        leading: const Icon(Icons.bookmark_rounded),
+                        title: Text('Página $page'),
+                        onTap: () {
+                          Navigator.of(ctx).pop();
+                          _jumpToPage(page, mode);
+                        },
+                      ),
+                    ),
+                  ],
+                ),
         );
       },
     );
@@ -236,7 +238,7 @@ class _ReaderPageState extends State<ReaderPage> {
             switch (comic) {
               CbzComic(:final book) => _buildCbzView(book, mode),
               PdfComic(:final bytes, :final localPath) =>
-                _buildPdfView(bytes, localPath),
+                _buildPdfView(bytes, localPath, mode),
             },
 
           if (_showControls && comic != null)
@@ -263,33 +265,33 @@ class _ReaderPageState extends State<ReaderPage> {
                       icon: const Icon(Icons.bookmarks_outlined),
                       onPressed: () => _showBookmarksSheet(mode),
                     ),
-                  if (!isPdf)
-                    PopupMenuButton<ReaderMode>(
-                      tooltip: 'Modo de leitura',
-                      icon: Icon(switch (mode) {
-                        ReaderMode.single => Icons.crop_portrait_rounded,
-                        ReaderMode.doublePage => Icons.menu_book_rounded,
-                        ReaderMode.webtoon => Icons.view_day_rounded,
-                      }),
-                      onSelected: (m) => setState(() {
-                        _modeOverride = m;
-                        _isZoomed = false;
-                      }),
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(
-                          value: ReaderMode.single,
-                          child: Text('Página Única'),
-                        ),
-                        PopupMenuItem(
+                  PopupMenuButton<ReaderMode>(
+                    tooltip: 'Modo de leitura',
+                    icon: Icon(switch (mode) {
+                      ReaderMode.single => Icons.crop_portrait_rounded,
+                      ReaderMode.doublePage => Icons.menu_book_rounded,
+                      ReaderMode.webtoon => Icons.view_day_rounded,
+                    }),
+                    onSelected: (m) => setState(() {
+                      _modeOverride = m;
+                      _isZoomed = false;
+                    }),
+                    itemBuilder: (_) => [
+                      const PopupMenuItem(
+                        value: ReaderMode.single,
+                        child: Text('Página Única'),
+                      ),
+                      if (!isPdf)
+                        const PopupMenuItem(
                           value: ReaderMode.doublePage,
                           child: Text('Página Dupla'),
                         ),
-                        PopupMenuItem(
-                          value: ReaderMode.webtoon,
-                          child: Text('Vertical (Webtoon)'),
-                        ),
-                      ],
-                    ),
+                      const PopupMenuItem(
+                        value: ReaderMode.webtoon,
+                        child: Text('Vertical (Webtoon)'),
+                      ),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -332,11 +334,12 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
-  Widget _buildPdfView(Uint8List bytes, String? localPath) {
+  Widget _buildPdfView(Uint8List bytes, String? localPath, ReaderMode mode) {
     return pdf_builder.buildPlatformPdfViewer(
       bytes: bytes,
       localPath: localPath,
       controller: _pdfController,
+      horizontalPaging: mode != ReaderMode.webtoon,
       onTap: () => setState(() => _showControls = !_showControls),
       onLoaded: (total) {
         if (!mounted) return;
