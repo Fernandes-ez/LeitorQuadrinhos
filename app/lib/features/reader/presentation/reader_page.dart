@@ -11,9 +11,11 @@ class ReaderPage extends StatefulWidget {
   const ReaderPage({
     super.key,
     required this.capitulo,
+    this.nextCapitulo,
   });
 
   final Map<String, dynamic> capitulo;
+  final Map<String, dynamic>? nextCapitulo;
 
   @override
   State<ReaderPage> createState() => _ReaderPageState();
@@ -30,6 +32,7 @@ class _ReaderPageState extends State<ReaderPage> {
   bool _showControls = true;
   bool _isZoomed = false;
   ReaderMode? _modeOverride;
+  List<int> _bookmarks = const [];
 
   String get _capituloId => widget.capitulo['id'] as String;
   String get _driveFileId => widget.capitulo['drive_file_id'] as String;
@@ -59,6 +62,7 @@ class _ReaderPageState extends State<ReaderPage> {
         },
       );
       final savedPage = await savedPageFuture;
+      final bookmarks = await _service.loadBookmarks(_capituloId);
       if (!mounted) return;
 
       if (pages.isEmpty) {
@@ -72,7 +76,16 @@ class _ReaderPageState extends State<ReaderPage> {
       setState(() {
         _pages = pages;
         _currentPage = initial;
+        _bookmarks = bookmarks;
       });
+
+      final next = widget.nextCapitulo;
+      if (next != null) {
+        _service.prefetchChapter(
+          capituloId: next['id'] as String,
+          driveFileId: (next['drive_file_id'] as String?) ?? '',
+        );
+      }
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     }
@@ -85,6 +98,54 @@ class _ReaderPageState extends State<ReaderPage> {
       capituloId: _capituloId,
       paginaAtual: _currentPage,
       totalPaginas: total,
+    );
+  }
+
+  Future<void> _toggleBookmark() async {
+    final updated = await _service.toggleBookmark(_capituloId, _currentPage);
+    if (mounted) setState(() => _bookmarks = updated);
+  }
+
+  void _showBookmarksSheet(ReaderMode mode) {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) {
+        if (_bookmarks.isEmpty) {
+          return const Padding(
+            padding: EdgeInsets.all(24),
+            child: Text('Nenhuma página marcada neste capítulo.'),
+          );
+        }
+        return ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.all(16),
+          children: [
+            Text(
+              'Marcadores',
+              style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+            ),
+            const SizedBox(height: 8),
+            ..._bookmarks.map(
+              (page) => ListTile(
+                leading: const Icon(Icons.bookmark_rounded),
+                title: Text('Página $page'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  setState(() => _currentPage = page);
+                  if (mode == ReaderMode.single) {
+                    _pageController?.jumpToPage(page - 1);
+                  } else if (mode == ReaderMode.doublePage) {
+                    _pageController?.jumpToPage((page - 1) ~/ 2);
+                  }
+                  _persistProgress();
+                },
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -163,6 +224,21 @@ class _ReaderPageState extends State<ReaderPage> {
                 backgroundColor: Colors.black.withValues(alpha: 0.75),
                 title: Text(_titulo, overflow: TextOverflow.ellipsis),
                 actions: [
+                  IconButton(
+                    tooltip: 'Marcar página',
+                    icon: Icon(
+                      _bookmarks.contains(_currentPage)
+                          ? Icons.bookmark_rounded
+                          : Icons.bookmark_border_rounded,
+                    ),
+                    onPressed: _toggleBookmark,
+                  ),
+                  if (_bookmarks.isNotEmpty)
+                    IconButton(
+                      tooltip: 'Ver marcadores',
+                      icon: const Icon(Icons.bookmarks_outlined),
+                      onPressed: () => _showBookmarksSheet(mode),
+                    ),
                   PopupMenuButton<ReaderMode>(
                     tooltip: 'Modo de leitura',
                     icon: Icon(switch (mode) {

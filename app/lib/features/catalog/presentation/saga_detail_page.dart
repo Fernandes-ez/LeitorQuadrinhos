@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../shared/widgets/chapter_cover.dart';
 import '../../../shared/widgets/drive_image.dart';
+import '../../reader/data/comic_reader_service.dart';
 import '../../reader/presentation/reader_page.dart';
 
 /// Detalhes da saga: sinopse, reações/favorito e lista de capítulos com marcador de leitura.
@@ -20,8 +21,11 @@ class SagaDetailPage extends StatefulWidget {
 
 class _SagaDetailPageState extends State<SagaDetailPage> {
   final _client = Supabase.instance.client;
+  final _readerService = ComicReaderService();
   late Future<List<Map<String, dynamic>>> _capitulosFuture;
   Map<String, Map<String, dynamic>> _historico = {};
+  final Map<String, double> _downloadProgress = {};
+  final Set<String> _downloadedIds = {};
   int? _nota;
   bool _favorito = false;
 
@@ -44,7 +48,51 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
         .map((e) => Map<String, dynamic>.from(e as Map))
         .toList();
     await _loadHistorico(caps.map((c) => c['id'] as String).toList());
+    await _loadDownloadedStatus(caps);
     return caps;
+  }
+
+  Future<void> _loadDownloadedStatus(List<Map<String, dynamic>> caps) async {
+    final downloaded = <String>{};
+    for (final c in caps) {
+      final id = c['id'] as String;
+      if (await _readerService.isDownloadedOffline(id)) {
+        downloaded.add(id);
+      }
+    }
+    if (mounted) {
+      setState(() {
+        _downloadedIds
+          ..clear()
+          ..addAll(downloaded);
+      });
+    }
+  }
+
+  Future<void> _downloadChapter(Map<String, dynamic> cap) async {
+    final id = cap['id'] as String;
+    final fileId = (cap['drive_file_id'] as String?) ?? '';
+    if (fileId.isEmpty || _downloadProgress.containsKey(id)) return;
+
+    setState(() => _downloadProgress[id] = 0.0);
+    try {
+      await _readerService.downloadAndCacheBytes(
+        capituloId: id,
+        driveFileId: fileId,
+        onProgress: (p) {
+          if (mounted) setState(() => _downloadProgress[id] = p);
+        },
+      );
+      if (mounted) setState(() => _downloadedIds.add(id));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Erro ao baixar: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _downloadProgress.remove(id));
+    }
   }
 
   Future<void> _loadHistorico(List<String> capituloIds) async {
@@ -286,11 +334,16 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
               }
 
               return Column(
-                children: capitulos.map((cap) {
+                children: List.generate(capitulos.length, (idx) {
+                  final cap = capitulos[idx];
+                  final nextCap =
+                      idx + 1 < capitulos.length ? capitulos[idx + 1] : null;
                   final capId = cap['id'] as String;
                   final sizeLabel = _formatBytes(cap['tamanho_bytes']);
                   final driveFileId = (cap['drive_file_id'] as String?) ?? '';
                   final prog = _historico[capId];
+                  final dlProgress = _downloadProgress[capId];
+                  final isDownloaded = _downloadedIds.contains(capId);
 
                   return Card(
                     margin: const EdgeInsets.only(bottom: 8),
@@ -319,20 +372,48 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
                           _buildProgressBadge(theme, prog),
                         ],
                       ),
-                      trailing: const Icon(Icons.chevron_right_rounded),
+                      trailing: dlProgress != null
+                          ? SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: CircularProgressIndicator(
+                                value: dlProgress > 0 ? dlProgress : null,
+                                strokeWidth: 2.5,
+                              ),
+                            )
+                          : IconButton(
+                              tooltip: isDownloaded
+                                  ? 'Disponível offline'
+                                  : 'Baixar offline',
+                              icon: Icon(
+                                isDownloaded
+                                    ? Icons.offline_pin_rounded
+                                    : Icons.download_for_offline_outlined,
+                                color: isDownloaded
+                                    ? Colors.green.shade400
+                                    : null,
+                              ),
+                              onPressed: isDownloaded
+                                  ? null
+                                  : () => _downloadChapter(cap),
+                            ),
                       onTap: () async {
                         await Navigator.of(context).push(
                           MaterialPageRoute(
-                            builder: (_) => ReaderPage(capitulo: cap),
+                            builder: (_) => ReaderPage(
+                              capitulo: cap,
+                              nextCapitulo: nextCap,
+                            ),
                           ),
                         );
                         _loadHistorico(
                           capitulos.map((c) => c['id'] as String).toList(),
                         );
+                        _loadDownloadedStatus(capitulos);
                       },
                     ),
                   );
-                }).toList(),
+                }),
               );
             },
           ),

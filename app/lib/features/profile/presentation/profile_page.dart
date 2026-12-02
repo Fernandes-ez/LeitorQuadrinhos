@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../auth/data/device_service.dart';
+import '../../reader/presentation/downloads_page.dart';
 
 /// Tela de perfil do membro: estatísticas de leitura e aparelhos conectados.
 class ProfilePage extends StatefulWidget {
@@ -156,6 +157,14 @@ class _ProfilePageState extends State<ProfilePage> {
           );
         }),
         const SizedBox(height: 24),
+        FilledButton.tonalIcon(
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const DownloadsPage()),
+          ),
+          icon: const Icon(Icons.download_done_rounded),
+          label: const Text('Gerenciar Downloads Offline'),
+        ),
+        const SizedBox(height: 12),
         OutlinedButton.icon(
           onPressed: () => _client.auth.signOut(),
           icon: const Icon(Icons.logout_rounded),
