@@ -10,9 +10,26 @@ interface DriveItem {
   name: string;
   mimeType: string;
   size?: string;
+  shortcutDetails?: {
+    targetId?: string;
+    targetMimeType?: string;
+  };
 }
 
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
+const SHORTCUT_MIME = 'application/vnd.google-apps.shortcut';
+
+function normalizeItem(raw: DriveItem): DriveItem {
+  if (raw.mimeType === SHORTCUT_MIME && raw.shortcutDetails?.targetId) {
+    return {
+      id: raw.shortcutDetails.targetId,
+      name: raw.name,
+      mimeType: raw.shortcutDetails.targetMimeType ?? raw.mimeType,
+      size: raw.size,
+    };
+  }
+  return raw;
+}
 
 async function listFolderChildren(
   accessToken: string,
@@ -24,7 +41,7 @@ async function listFolderChildren(
   do {
     const params = new URLSearchParams({
       q: `'${folderId}' in parents and trashed = false`,
-      fields: 'nextPageToken, files(id, name, mimeType, size)',
+      fields: 'nextPageToken, files(id, name, mimeType, size, shortcutDetails)',
       pageSize: '1000',
       supportsAllDrives: 'true',
       includeItemsFromAllDrives: 'true',
@@ -42,7 +59,8 @@ async function listFolderChildren(
     }
 
     const json = await res.json();
-    items.push(...((json.files ?? []) as DriveItem[]));
+    const batch = ((json.files ?? []) as DriveItem[]).map(normalizeItem);
+    items.push(...batch);
     pageToken = json.nextPageToken as string | undefined;
   } while (pageToken);
 
@@ -221,31 +239,26 @@ Deno.serve(async (req) => {
           if (saErr) throw saErr;
           counts.sagas++;
 
-          // Capítulos (.cbz, .cbr, .pdf, .zip)
+          // Capítulos (.cbz, .cbr, .pdf, .zip) em lote
           const cbzFiles = rawComics.sort((a, b) =>
             a.name.localeCompare(b.name, undefined, { numeric: true })
           );
 
-          for (let idx = 0; idx < cbzFiles.length; idx++) {
-            const cbz = cbzFiles[idx];
-            const numero = parseChapterNumber(cbz.name, idx + 1);
-            const titulo = stripComicExtension(cbz.name);
+          if (cbzFiles.length > 0) {
+            const capRows = cbzFiles.map((cbz, idx) => ({
+              saga_id: sagaRow.id,
+              drive_file_id: cbz.id,
+              numero: parseChapterNumber(cbz.name, idx + 1),
+              titulo: stripComicExtension(cbz.name),
+              tamanho_bytes: cbz.size ? Number(cbz.size) : null,
+            }));
 
             const { error: capErr } = await adminClient
               .from('capitulos')
-              .upsert(
-                {
-                  saga_id: sagaRow.id,
-                  drive_file_id: cbz.id,
-                  numero,
-                  titulo,
-                  tamanho_bytes: cbz.size ? Number(cbz.size) : null,
-                },
-                { onConflict: 'drive_file_id' },
-              );
+              .upsert(capRows, { onConflict: 'drive_file_id' });
 
             if (capErr) throw capErr;
-            counts.capitulos++;
+            counts.capitulos += capRows.length;
           }
         }
       }
