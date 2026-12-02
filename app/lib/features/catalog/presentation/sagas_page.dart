@@ -4,7 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../shared/widgets/smart_cover.dart';
 import 'saga_detail_page.dart';
 
-/// Lista de sagas/arcos de um personagem com capa automática.
+/// Lista de sagas/arcos de um personagem com cards cinematográficos.
 class SagasPage extends StatefulWidget {
   const SagasPage({
     super.key,
@@ -72,11 +72,13 @@ class _SagasPageState extends State<SagasPage> {
               maxCrossAxisExtent: 190,
               mainAxisSpacing: 12,
               crossAxisSpacing: 12,
-              childAspectRatio: 0.66,
+              childAspectRatio: 0.68,
             ),
             itemCount: sagas.length,
             itemBuilder: (context, index) {
               final saga = sagas[index];
+              final capsCount =
+                  ((saga['capitulos'] as List<dynamic>?) ?? const []).length;
               return Card(
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
@@ -85,22 +87,56 @@ class _SagasPageState extends State<SagasPage> {
                       builder: (_) => SagaDetailPage(saga: saga),
                     ),
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                  child: Stack(
+                    fit: StackFit.expand,
                     children: [
-                      Expanded(
-                        child: SmartCover(
-                          imageDriveId: saga['capa_drive_id'] as String?,
-                          fallbackChapterFileId: _firstChapterFileId(saga),
+                      SmartCover(
+                        imageDriveId: saga['capa_drive_id'] as String?,
+                        fallbackChapterFileId: _firstChapterFileId(saga),
+                      ),
+                      const DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            stops: [0.45, 1.0],
+                            colors: [
+                              Colors.transparent,
+                              Color(0xEA0A0B0E),
+                            ],
+                          ),
                         ),
                       ),
-                      Padding(
-                        padding: const EdgeInsets.all(10),
-                        child: Text(
-                          (saga['titulo'] as String?) ?? 'Saga',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
+                      Positioned(
+                        left: 10,
+                        right: 10,
+                        bottom: 10,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              (saga['titulo'] as String?) ?? 'Saga',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                                height: 1.2,
+                              ),
+                            ),
+                            if (capsCount > 0) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                '$capsCount ${capsCount == 1 ? 'edição' : 'edições'}',
+                                style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.72),
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
                     ],

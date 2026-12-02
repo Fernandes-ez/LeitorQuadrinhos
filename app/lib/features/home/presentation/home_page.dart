@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../shared/widgets/chapter_cover.dart';
+import '../../../shared/widgets/club_emblem.dart';
 import '../../../shared/widgets/smart_cover.dart';
 import '../../admin/presentation/admin_page.dart';
 import '../../auth/data/device_service.dart';
@@ -12,7 +13,7 @@ import '../../catalog/presentation/saga_detail_page.dart';
 import '../../profile/presentation/profile_page.dart';
 import '../../reader/presentation/reader_page.dart';
 
-/// Home do clube com abas Explorar, Favoritos (❤️ Amei) e Perfil.
+/// Home do clube com design editorial: abas HQs, Mangás, Favoritos e Perfil.
 class HomePage extends StatefulWidget {
   const HomePage({
     super.key,
@@ -56,7 +57,8 @@ class _HomePageState extends State<HomePage> {
   Future<List<Map<String, dynamic>>> _loadEditoras() async {
     final rows = await _client
         .from('editoras')
-        .select('*, personagens(icone_drive_id, sagas(capa_drive_id, capitulos(drive_file_id)))')
+        .select(
+            '*, personagens(icone_drive_id, sagas(capa_drive_id, capitulos(drive_file_id)))')
         .order('ordem_exibicao', ascending: true)
         .order('nome', ascending: true);
     return (rows as List<dynamic>)
@@ -192,26 +194,39 @@ class _HomePageState extends State<HomePage> {
   @override
   Widget build(BuildContext context) {
     final title = switch (_tabIndex) {
-      0 => 'HQs • ${widget.perfil.nome}',
-      1 => 'Mangás • ${widget.perfil.nome}',
+      0 => 'Acervo • HQs',
+      1 => 'Acervo • Mangás',
       2 => 'Meus Favoritos',
       _ => 'Meu Perfil',
     };
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(title),
+        titleSpacing: 16,
+        title: Row(
+          children: [
+            const ClubEmblem(size: 30),
+            const SizedBox(width: 10),
+            Expanded(child: Text(title, overflow: TextOverflow.ellipsis)),
+          ],
+        ),
         actions: [
           if (widget.perfil.isAdmin)
-            IconButton(
-              tooltip: 'Painel Admin',
-              icon: const Icon(Icons.admin_panel_settings_outlined),
-              onPressed: () async {
-                await Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const AdminPage()),
-                );
-                _refresh();
-              },
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: IconButton.outlined(
+                tooltip: 'Painel Admin',
+                style: IconButton.styleFrom(
+                  side: const BorderSide(color: AppTheme.borderHairline),
+                ),
+                icon: const Icon(Icons.admin_panel_settings_outlined, size: 20),
+                onPressed: () async {
+                  await Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const AdminPage()),
+                  );
+                  _refresh();
+                },
+              ),
             ),
         ],
       ),
@@ -221,31 +236,36 @@ class _HomePageState extends State<HomePage> {
         2 => const FavoritosPage(),
         _ => ProfilePage(perfil: widget.perfil),
       },
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tabIndex,
-        onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.menu_book_outlined),
-            selectedIcon: Icon(Icons.menu_book_rounded),
-            label: 'HQs',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.auto_stories_outlined),
-            selectedIcon: Icon(Icons.auto_stories_rounded),
-            label: 'Mangás',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.favorite_outline_rounded),
-            selectedIcon: Icon(Icons.favorite_rounded),
-            label: 'Favoritos',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.person_outline_rounded),
-            selectedIcon: Icon(Icons.person_rounded),
-            label: 'Perfil',
-          ),
-        ],
+      bottomNavigationBar: Container(
+        decoration: const BoxDecoration(
+          border: Border(top: BorderSide(color: AppTheme.borderHairline)),
+        ),
+        child: NavigationBar(
+          selectedIndex: _tabIndex,
+          onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
+          destinations: const [
+            NavigationDestination(
+              icon: Icon(Icons.menu_book_outlined),
+              selectedIcon: Icon(Icons.menu_book_rounded),
+              label: 'HQs',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.auto_stories_outlined),
+              selectedIcon: Icon(Icons.auto_stories_rounded),
+              label: 'Mangás',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.favorite_outline_rounded),
+              selectedIcon: Icon(Icons.favorite_rounded),
+              label: 'Favoritos',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.person_outline_rounded),
+              selectedIcon: Icon(Icons.person_rounded),
+              label: 'Perfil',
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -257,7 +277,7 @@ class _HomePageState extends State<HomePage> {
     return RefreshIndicator(
       onRefresh: () async => _refresh(),
       child: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
           TextField(
             controller: _searchController,
@@ -265,10 +285,10 @@ class _HomePageState extends State<HomePage> {
             onChanged: _runSearch,
             decoration: InputDecoration(
               hintText: 'Buscar sagas por título ou autor...',
-              prefixIcon: const Icon(Icons.search_rounded),
+              prefixIcon: const Icon(Icons.search_rounded, size: 20),
               suffixIcon: _searchController.text.isNotEmpty
                   ? IconButton(
-                      icon: const Icon(Icons.clear_rounded),
+                      icon: const Icon(Icons.clear_rounded, size: 18),
                       onPressed: () {
                         _searchController.clear();
                         _runSearch('');
@@ -277,40 +297,56 @@ class _HomePageState extends State<HomePage> {
                   : null,
             ),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 18),
           if (_searching)
             const Center(child: CircularProgressIndicator())
           else if (_searchResults != null) ...[
             Text(
               'Resultados (${_searchResults!.length})',
               style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.bold,
+                fontWeight: FontWeight.w700,
               ),
             ),
             const SizedBox(height: 12),
             if (_searchResults!.isEmpty)
-              const Text('Nenhuma saga encontrada para esta busca.')
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 24),
+                child: Text(
+                  'Nenhuma saga encontrada para esta busca.',
+                  style: TextStyle(color: AppTheme.textMuted),
+                ),
+              )
             else
               ..._searchResults!.map(
-                (saga) => Card(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  child: ListTile(
-                    leading: SizedBox(
-                      width: 44,
-                      height: 60,
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(6),
-                        child: SmartCover(
-                          imageDriveId: saga['capa_drive_id'] as String?,
-                          fallbackChapterFileId: _firstSagaChapterFileId(saga),
+                (saga) => Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Card(
+                    child: ListTile(
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      leading: SizedBox(
+                        width: 44,
+                        height: 62,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: SmartCover(
+                            imageDriveId: saga['capa_drive_id'] as String?,
+                            fallbackChapterFileId: _firstSagaChapterFileId(saga),
+                          ),
                         ),
                       ),
-                    ),
-                    title: Text((saga['titulo'] as String?) ?? 'Saga'),
-                    subtitle: Text((saga['autor'] as String?) ?? ''),
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => SagaDetailPage(saga: saga),
+                      title: Text(
+                        (saga['titulo'] as String?) ?? 'Saga',
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: Text((saga['autor'] as String?) ?? ''),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => SagaDetailPage(saga: saga),
+                        ),
                       ),
                     ),
                   ),
@@ -335,11 +371,22 @@ class _HomePageState extends State<HomePage> {
 
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 20),
-                    child: Material(
-                      elevation: 4,
-                      borderRadius: BorderRadius.circular(16),
-                      color: theme.colorScheme.primaryContainer
-                          .withValues(alpha: 0.35),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [
+                            theme.colorScheme.primary.withValues(alpha: 0.16),
+                            AppTheme.surfaceCard,
+                          ],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color:
+                              theme.colorScheme.primary.withValues(alpha: 0.45),
+                        ),
+                      ),
                       child: InkWell(
                         borderRadius: BorderRadius.circular(16),
                         onTap: () async {
@@ -355,8 +402,8 @@ class _HomePageState extends State<HomePage> {
                           child: Row(
                             children: [
                               SizedBox(
-                                width: 52,
-                                height: 74,
+                                width: 54,
+                                height: 78,
                                 child: ClipRRect(
                                   borderRadius: BorderRadius.circular(8),
                                   child: ChapterCover(
@@ -365,44 +412,56 @@ class _HomePageState extends State<HomePage> {
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 12),
+                              const SizedBox(width: 14),
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
-                                      'Continuar leitura',
-                                      style:
-                                          theme.textTheme.labelMedium?.copyWith(
-                                        color: theme.colorScheme.primary,
-                                        fontWeight: FontWeight.bold,
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: theme.colorScheme.primary
+                                            .withValues(alpha: 0.2),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Text(
+                                        'CONTINUAR • PÁG. $pagina',
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          letterSpacing: 0.6,
+                                          fontWeight: FontWeight.w800,
+                                          color: theme.colorScheme.primary,
+                                        ),
                                       ),
                                     ),
-                                    const SizedBox(height: 2),
+                                    const SizedBox(height: 6),
                                     Text(
                                       capTitulo,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: theme.textTheme.titleSmall
                                           ?.copyWith(
-                                        fontWeight: FontWeight.bold,
+                                        fontWeight: FontWeight.w700,
                                       ),
                                     ),
-                                    Text(
-                                      '${sagaTitulo != null ? '$sagaTitulo • ' : ''}Parou na pág. $pagina',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.textTheme.bodySmall
-                                          ?.copyWith(
-                                        color:
-                                            theme.colorScheme.onSurfaceVariant,
+                                    if (sagaTitulo != null)
+                                      Text(
+                                        sagaTitulo,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: AppTheme.textMuted,
+                                        ),
                                       ),
-                                    ),
                                   ],
                                 ),
                               ),
                               const SizedBox(width: 8),
-                              FilledButton.tonal(
+                              FilledButton(
                                 onPressed: () async {
                                   await Navigator.of(context).push(
                                     MaterialPageRoute(
@@ -412,11 +471,21 @@ class _HomePageState extends State<HomePage> {
                                   );
                                   _refresh();
                                 },
-                                child: const Text('Continuar'),
+                                style: FilledButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 10,
+                                  ),
+                                ),
+                                child: const Text('Ler'),
                               ),
                               IconButton(
                                 visualDensity: VisualDensity.compact,
-                                icon: const Icon(Icons.close_rounded, size: 18),
+                                icon: const Icon(
+                                  Icons.close_rounded,
+                                  size: 18,
+                                  color: AppTheme.textMuted,
+                                ),
                                 onPressed: () =>
                                     setState(() => _hideContinueBanner = true),
                               ),
@@ -439,12 +508,13 @@ class _HomePageState extends State<HomePage> {
                     Text(
                       'Recomendados para você',
                       style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.2,
                       ),
                     ),
                     const SizedBox(height: 12),
                     SizedBox(
-                      height: 210,
+                      height: 200,
                       child: ListView.separated(
                         scrollDirection: Axis.horizontal,
                         itemCount: recs.length,
@@ -452,7 +522,7 @@ class _HomePageState extends State<HomePage> {
                         itemBuilder: (context, index) {
                           final saga = recs[index];
                           return SizedBox(
-                            width: 128,
+                            width: 132,
                             child: Card(
                               clipBehavior: Clip.antiAlias,
                               child: InkWell(
@@ -461,25 +531,39 @@ class _HomePageState extends State<HomePage> {
                                     builder: (_) => SagaDetailPage(saga: saga),
                                   ),
                                 ),
-                                child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
+                                child: Stack(
+                                  fit: StackFit.expand,
                                   children: [
-                                    Expanded(
-                                      child: SmartCover(
-                                        imageDriveId:
-                                            saga['capa_drive_id'] as String?,
+                                    SmartCover(
+                                      imageDriveId:
+                                          saga['capa_drive_id'] as String?,
+                                    ),
+                                    const DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        gradient: LinearGradient(
+                                          begin: Alignment.topCenter,
+                                          end: Alignment.bottomCenter,
+                                          stops: [0.45, 1.0],
+                                          colors: [
+                                            Colors.transparent,
+                                            Color(0xE60A0B0E),
+                                          ],
+                                        ),
                                       ),
                                     ),
-                                    Padding(
-                                      padding: const EdgeInsets.all(8),
+                                    Positioned(
+                                      left: 10,
+                                      right: 10,
+                                      bottom: 10,
                                       child: Text(
                                         (saga['titulo'] as String?) ?? 'Saga',
                                         maxLines: 2,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
+                                          color: Colors.white,
                                           fontSize: 12,
-                                          fontWeight: FontWeight.w600,
+                                          fontWeight: FontWeight.w700,
+                                          height: 1.2,
                                         ),
                                       ),
                                     ),
@@ -499,7 +583,8 @@ class _HomePageState extends State<HomePage> {
             Text(
               isManga ? 'Mangás' : 'Editoras de HQs',
               style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.bold,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.2,
               ),
             ),
             const SizedBox(height: 12),
@@ -522,7 +607,7 @@ class _HomePageState extends State<HomePage> {
                     .toList();
                 if (editoras.isEmpty) {
                   return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 24),
+                    padding: const EdgeInsets.symmetric(vertical: 28),
                     child: Text(
                       widget.perfil.isAdmin
                           ? isManga
@@ -532,6 +617,7 @@ class _HomePageState extends State<HomePage> {
                               ? 'Nenhum mangá disponível ainda.'
                               : 'O catálogo de HQs ainda está vazio.',
                       textAlign: TextAlign.center,
+                      style: const TextStyle(color: AppTheme.textMuted),
                     ),
                   );
                 }
@@ -540,10 +626,10 @@ class _HomePageState extends State<HomePage> {
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
                   gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 220,
+                    maxCrossAxisExtent: 200,
                     mainAxisSpacing: 12,
                     crossAxisSpacing: 12,
-                    childAspectRatio: 0.95,
+                    childAspectRatio: 0.78,
                   ),
                   itemCount: editoras.length,
                   itemBuilder: (context, index) {
@@ -564,37 +650,61 @@ class _HomePageState extends State<HomePage> {
                             ),
                           );
                         },
-                        child: Container(
-                          decoration: BoxDecoration(
-                            border: Border(
-                              top: BorderSide(color: color, width: 4),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            SmartCover(
+                              imageDriveId: cover.imageId,
+                              fallbackChapterFileId: cover.chapterFileId,
+                              fit: BoxFit.cover,
+                              placeholderIcon: Icons.auto_stories_rounded,
                             ),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Expanded(
-                                child: SmartCover(
-                                  imageDriveId: cover.imageId,
-                                  fallbackChapterFileId: cover.chapterFileId,
-                                  fit: BoxFit.cover,
-                                  placeholderIcon: Icons.auto_stories_rounded,
+                            const DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  stops: [0.45, 1.0],
+                                  colors: [
+                                    Colors.transparent,
+                                    Color(0xEA0A0B0E),
+                                  ],
                                 ),
                               ),
-                              Padding(
-                                padding: const EdgeInsets.all(10),
-                                child: Text(
-                                  (editora['nome'] as String?) ?? 'Editora',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  textAlign: TextAlign.center,
-                                  style: theme.textTheme.titleSmall?.copyWith(
-                                    fontWeight: FontWeight.bold,
+                            ),
+                            Positioned(
+                              top: 10,
+                              right: 10,
+                              child: Container(
+                                width: 10,
+                                height: 10,
+                                decoration: BoxDecoration(
+                                  color: color,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: Colors.white.withValues(alpha: 0.7),
+                                    width: 1.5,
                                   ),
                                 ),
                               ),
-                            ],
-                          ),
+                            ),
+                            Positioned(
+                              left: 12,
+                              right: 12,
+                              bottom: 12,
+                              child: Text(
+                                (editora['nome'] as String?) ?? 'Editora',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: -0.2,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     );

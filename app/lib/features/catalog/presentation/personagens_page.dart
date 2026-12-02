@@ -4,7 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../shared/widgets/smart_cover.dart';
 import 'sagas_page.dart';
 
-/// Lista de personagens/franquias de uma editora com capa automática.
+/// Lista de personagens/franquias de uma editora com cards cinematográficos.
 class PersonagensPage extends StatefulWidget {
   const PersonagensPage({
     super.key,
@@ -91,12 +91,14 @@ class _PersonagensPageState extends State<PersonagensPage> {
               maxCrossAxisExtent: 190,
               mainAxisSpacing: 12,
               crossAxisSpacing: 12,
-              childAspectRatio: 0.72,
+              childAspectRatio: 0.70,
             ),
             itemCount: personagens.length,
             itemBuilder: (context, index) {
               final personagem = personagens[index];
               final cover = _resolveCover(personagem);
+              final sagasCount =
+                  ((personagem['sagas'] as List<dynamic>?) ?? const []).length;
               return Card(
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
@@ -105,24 +107,57 @@ class _PersonagensPageState extends State<PersonagensPage> {
                       builder: (_) => SagasPage(personagem: personagem),
                     ),
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                  child: Stack(
+                    fit: StackFit.expand,
                     children: [
-                      Expanded(
-                        child: SmartCover(
-                          imageDriveId: cover.imageId,
-                          fallbackChapterFileId: cover.chapterFileId,
-                          placeholderIcon: Icons.person_outline_rounded,
+                      SmartCover(
+                        imageDriveId: cover.imageId,
+                        fallbackChapterFileId: cover.chapterFileId,
+                        placeholderIcon: Icons.person_outline_rounded,
+                      ),
+                      const DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            stops: [0.45, 1.0],
+                            colors: [
+                              Colors.transparent,
+                              Color(0xEA0A0B0E),
+                            ],
+                          ),
                         ),
                       ),
-                      Padding(
-                        padding: const EdgeInsets.all(10),
-                        child: Text(
-                          (personagem['nome'] as String?) ?? 'Personagem',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
+                      Positioned(
+                        left: 10,
+                        right: 10,
+                        bottom: 10,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              (personagem['nome'] as String?) ?? 'Personagem',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                                height: 1.2,
+                              ),
+                            ),
+                            if (sagasCount > 0) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                '$sagasCount ${sagasCount == 1 ? 'saga' : 'sagas'}',
+                                style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.72),
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
                     ],

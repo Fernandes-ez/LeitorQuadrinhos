@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/theme/app_theme.dart';
 import '../../../shared/widgets/chapter_cover.dart';
-import '../../../shared/widgets/drive_image.dart';
+import '../../../shared/widgets/smart_cover.dart';
 import '../../reader/data/comic_reader_service.dart';
 import '../../reader/presentation/reader_page.dart';
 
@@ -226,13 +227,31 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              SizedBox(
+              Container(
                 width: 120,
-                height: 175,
-                child: ClipRRect(
+                height: 178,
+                decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(12),
-                  child: DriveImage(
-                    fileId: widget.saga['capa_drive_id'] as String?,
+                  border: Border.all(color: AppTheme.borderHairline),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.5),
+                      blurRadius: 16,
+                      offset: const Offset(0, 8),
+                    ),
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(11),
+                  child: SmartCover(
+                    imageDriveId: widget.saga['capa_drive_id'] as String?,
+                    fallbackChapterFileId: () {
+                      final caps =
+                          (widget.saga['capitulos'] as List<dynamic>?) ??
+                              const [];
+                      if (caps.isEmpty) return null;
+                      return (caps.first as Map)['drive_file_id'] as String?;
+                    }(),
                   ),
                 ),
               ),

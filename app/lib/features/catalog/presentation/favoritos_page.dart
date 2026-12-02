@@ -121,27 +121,43 @@ class _FavoritosPageState extends State<FavoritosPage> {
                           );
                           _refresh();
                         },
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                        child: Stack(
+                          fit: StackFit.expand,
                           children: [
-                            Expanded(
-                              child: capaId != null
-                                  ? DriveImage(fileId: capaId)
-                                  : firstFileId != null
-                                      ? ChapterCover(
-                                          driveFileId: firstFileId,
-                                          numero: '?',
-                                        )
-                                      : const DriveImage(fileId: null),
+                            capaId != null
+                                ? DriveImage(fileId: capaId)
+                                : firstFileId != null
+                                    ? ChapterCover(
+                                        driveFileId: firstFileId,
+                                        numero: '?',
+                                      )
+                                    : const DriveImage(fileId: null),
+                            const DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  stops: [0.45, 1.0],
+                                  colors: [
+                                    Colors.transparent,
+                                    Color(0xEA0A0B0E),
+                                  ],
+                                ),
+                              ),
                             ),
-                            Padding(
-                              padding: const EdgeInsets.all(10),
+                            Positioned(
+                              left: 10,
+                              right: 10,
+                              bottom: 10,
                               child: Text(
                                 (saga['titulo'] as String?) ?? 'Saga',
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
-                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  height: 1.2,
                                 ),
                               ),
                             ),
