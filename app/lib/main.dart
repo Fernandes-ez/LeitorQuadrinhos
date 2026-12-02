@@ -1,0 +1,52 @@
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'core/config/app_config.dart';
+import 'core/theme/app_theme.dart';
+import 'features/auth/presentation/login_page.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  if (AppConfig.hasSupabaseConfig) {
+    await Supabase.initialize(
+      url: AppConfig.supabaseUrl,
+      anonKey: AppConfig.supabaseAnonKey,
+    );
+  }
+
+  runApp(const LeitorQuadrinhosApp());
+}
+
+class LeitorQuadrinhosApp extends StatefulWidget {
+  const LeitorQuadrinhosApp({super.key});
+
+  @override
+  State<LeitorQuadrinhosApp> createState() => _LeitorQuadrinhosAppState();
+}
+
+class _LeitorQuadrinhosAppState extends State<LeitorQuadrinhosApp> {
+  final ValueNotifier<Color> _accentColor =
+      ValueNotifier<Color>(AppTheme.defaultAccent);
+
+  @override
+  void dispose() {
+    _accentColor.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<Color>(
+      valueListenable: _accentColor,
+      builder: (context, accent, _) {
+        return MaterialApp(
+          title: 'Clube de Quadrinhos',
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.dark(accentColor: accent),
+          home: const LoginPage(),
+        );
+      },
+    );
+  }
+}
