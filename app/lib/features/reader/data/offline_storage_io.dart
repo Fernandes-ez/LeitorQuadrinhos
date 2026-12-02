@@ -41,6 +41,12 @@ Future<bool> hasOfflineComic(String capituloId) async {
   return file.exists();
 }
 
+Future<String?> getOfflineComicPath(String capituloId) async {
+  final file = await _getFile(capituloId);
+  if (await file.exists()) return file.path;
+  return null;
+}
+
 Future<List<OfflineComicEntry>> listOfflineComics() async {
   final dir = await _getComicsDir();
   final entities = await dir.list().toList();

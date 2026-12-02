@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart';
 
 import '../data/comic_reader_service.dart';
+import 'pdf_viewer_builder_stub.dart'
+    if (dart.library.io) 'pdf_viewer_builder_io.dart' as pdf_builder;
 
 enum ReaderMode { single, doublePage, webtoon }
 
@@ -233,7 +235,8 @@ class _ReaderPageState extends State<ReaderPage> {
           else
             switch (comic) {
               CbzComic(:final book) => _buildCbzView(book, mode),
-              PdfComic(:final bytes) => _buildPdfView(bytes),
+              PdfComic(:final bytes, :final localPath) =>
+                _buildPdfView(bytes, localPath),
             },
 
           if (_showControls && comic != null)
@@ -329,26 +332,24 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
-  Widget _buildPdfView(Uint8List bytes) {
-    return GestureDetector(
+  Widget _buildPdfView(Uint8List bytes, String? localPath) {
+    return pdf_builder.buildPlatformPdfViewer(
+      bytes: bytes,
+      localPath: localPath,
+      controller: _pdfController,
       onTap: () => setState(() => _showControls = !_showControls),
-      child: SfPdfViewer.memory(
-        bytes,
-        controller: _pdfController,
-        onDocumentLoaded: (details) {
-          if (!mounted) return;
-          final total = details.document.pages.count;
-          setState(() => _totalPages = total);
-          if (_currentPage > 1 && _currentPage <= total) {
-            _pdfController.jumpToPage(_currentPage);
-          }
-        },
-        onPageChanged: (details) {
-          if (!mounted) return;
-          setState(() => _currentPage = details.newPageNumber);
-          _persistProgress();
-        },
-      ),
+      onLoaded: (total) {
+        if (!mounted) return;
+        setState(() => _totalPages = total);
+        if (_currentPage > 1 && _currentPage <= total) {
+          _pdfController.jumpToPage(_currentPage);
+        }
+      },
+      onPageChanged: (newPage) {
+        if (!mounted) return;
+        setState(() => _currentPage = newPage);
+        _persistProgress();
+      },
     );
   }
 

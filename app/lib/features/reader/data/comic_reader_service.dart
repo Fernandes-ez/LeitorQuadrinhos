@@ -29,8 +29,9 @@ class CbzComic extends LoadedComic {
 }
 
 class PdfComic extends LoadedComic {
-  const PdfComic(this.bytes);
+  const PdfComic({required this.bytes, this.localPath});
   final Uint8List bytes;
+  final String? localPath;
 }
 
 /// Decodifica o índice do ZIP e extrai páginas individuais sob demanda
@@ -161,8 +162,11 @@ class ComicReaderService {
       throw Exception('Arquivo vazio retornado pelo Google Drive.');
     }
     final bytes = Uint8List.fromList(data);
-    _memoryCache[capituloId] = bytes;
     await offline.saveOfflineComic(capituloId, bytes);
+    if (_memoryCache.length >= 2) {
+      _memoryCache.remove(_memoryCache.keys.first);
+    }
+    _memoryCache[capituloId] = bytes;
     return bytes;
   }
 
@@ -182,7 +186,12 @@ class ComicReaderService {
         bytes[1] == 0x50 &&
         bytes[2] == 0x44 &&
         bytes[3] == 0x46) {
-      return PdfComic(bytes);
+      final localPath =
+          kIsWeb ? null : await offline.getOfflineComicPath(capituloId);
+      if (localPath != null) {
+        _memoryCache.remove(capituloId);
+      }
+      return PdfComic(bytes: bytes, localPath: localPath);
     }
 
     if (bytes.length >= 4 &&
