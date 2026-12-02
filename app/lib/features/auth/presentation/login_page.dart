@@ -5,7 +5,7 @@ import '../../../core/config/app_config.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../shared/widgets/club_emblem.dart';
 
-/// Tela de login restrita do clube privado (sem cadastro público).
+/// Tela de login com layout editorial de capa/colofão (sem card genérico centralizado).
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
 
@@ -66,152 +66,311 @@ class _LoginPageState extends State<LoginPage> {
     final accent = theme.colorScheme.primary;
 
     return Scaffold(
+      backgroundColor: AppTheme.bgInk,
       body: Stack(
         children: [
-          Positioned(
-            top: -120,
-            left: 0,
-            right: 0,
-            child: Center(
-              child: Container(
-                width: 340,
-                height: 340,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: RadialGradient(
-                    colors: [
-                      accent.withValues(alpha: 0.22),
-                      Colors.transparent,
-                    ],
-                  ),
-                ),
-              ),
-            ),
+          const Positioned.fill(
+            child: CustomPaint(painter: _ComicGutterBackgroundPainter()),
           ),
           SafeArea(
-            child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(24),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 400),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const Center(child: ClubEmblem(size: 80)),
-                      const SizedBox(height: 20),
-                      Text(
-                        'Alexandria Comics',
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.headlineSmall?.copyWith(
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.5,
-                        ),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final isWide = constraints.maxWidth >= 820;
+                return Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 24,
+                      vertical: 32,
+                    ),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: isWide ? 880 : 420,
                       ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'Acervo privado para leitura de HQs e Mangás',
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: AppTheme.textMuted,
-                        ),
-                      ),
-                      const SizedBox(height: 28),
-                      Container(
-                        padding: const EdgeInsets.all(20),
-                        decoration: BoxDecoration(
-                          color: AppTheme.surfaceCard,
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(color: AppTheme.borderHairline),
-                        ),
-                        child: Form(
-                          key: _formKey,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              TextFormField(
-                                controller: _emailController,
-                                keyboardType: TextInputType.emailAddress,
-                                textInputAction: TextInputAction.next,
-                                autofillHints: const [AutofillHints.email],
-                                decoration: const InputDecoration(
-                                  labelText: 'E-mail',
-                                  prefixIcon: Icon(Icons.alternate_email_rounded),
+                      child: isWide
+                          ? Row(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                Expanded(
+                                  flex: 5,
+                                  child: _EditorialPosterPanel(accent: accent),
                                 ),
-                                validator: (value) {
-                                  if (value == null || !value.contains('@')) {
-                                    return 'Informe um e-mail válido.';
-                                  }
-                                  return null;
-                                },
-                              ),
-                              const SizedBox(height: 14),
-                              TextFormField(
-                                controller: _passwordController,
-                                obscureText: _obscurePassword,
-                                textInputAction: TextInputAction.done,
-                                onFieldSubmitted: (_) => _signIn(),
-                                autofillHints: const [AutofillHints.password],
-                                decoration: InputDecoration(
-                                  labelText: 'Senha',
-                                  prefixIcon:
-                                      const Icon(Icons.lock_outline_rounded),
-                                  suffixIcon: IconButton(
-                                    icon: Icon(
-                                      _obscurePassword
-                                          ? Icons.visibility_outlined
-                                          : Icons.visibility_off_outlined,
-                                    ),
-                                    onPressed: () => setState(
-                                      () => _obscurePassword = !_obscurePassword,
-                                    ),
-                                  ),
-                                ),
-                                validator: (value) {
-                                  if (value == null || value.isEmpty) {
-                                    return 'Informe sua senha.';
-                                  }
-                                  return null;
-                                },
-                              ),
-                              if (_errorMessage != null) ...[
-                                const SizedBox(height: 14),
-                                Text(
-                                  _errorMessage!,
-                                  style: TextStyle(
-                                    color: theme.colorScheme.error,
-                                    fontSize: 13,
-                                  ),
+                                const SizedBox(width: 48),
+                                Expanded(
+                                  flex: 6,
+                                  child: _buildLoginColumn(theme, accent),
                                 ),
                               ],
-                              const SizedBox(height: 20),
-                              SizedBox(
-                                height: 50,
-                                child: FilledButton(
-                                  onPressed: _loading ? null : _signIn,
-                                  child: _loading
-                                      ? const SizedBox(
-                                          height: 20,
-                                          width: 20,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                            color: Colors.white,
-                                          ),
-                                        )
-                                      : const Text('Entrar'),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
+                            )
+                          : _buildLoginColumn(theme, accent),
+                    ),
                   ),
-                ),
-              ),
+                );
+              },
             ),
           ),
         ],
       ),
     );
   }
+
+  Widget _buildLoginColumn(ThemeData theme, Color accent) {
+    final fieldDecoration = InputDecoration(
+      filled: true,
+      fillColor: const Color(0xFF111319),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(8),
+        borderSide: const BorderSide(color: AppTheme.borderHairline),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(8),
+        borderSide: const BorderSide(color: AppTheme.borderHairline),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(8),
+        borderSide: BorderSide(color: accent, width: 1.5),
+      ),
+    );
+
+    return Form(
+      key: _formKey,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const ClubEmblem(size: 56),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'ALEXANDRIA',
+                      style: theme.textTheme.headlineSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1.2,
+                        height: 1.0,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Row(
+                      children: [
+                        Text(
+                          'COMICS',
+                          style: TextStyle(
+                            color: accent,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 3.2,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            border: Border.all(color: AppTheme.borderHairline),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: const Text(
+                            'CLUBE PRIVADO',
+                            style: TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 1.0,
+                              color: AppTheme.textMuted,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 22),
+          const Divider(height: 1, color: AppTheme.borderHairline),
+          const SizedBox(height: 24),
+          const Text(
+            'E-MAIL',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.1,
+              color: AppTheme.textMuted,
+            ),
+          ),
+          const SizedBox(height: 8),
+          TextFormField(
+            controller: _emailController,
+            keyboardType: TextInputType.emailAddress,
+            textInputAction: TextInputAction.next,
+            autofillHints: const [AutofillHints.email],
+            decoration: fieldDecoration.copyWith(
+              hintText: 'nome@exemplo.com',
+            ),
+            validator: (value) {
+              if (value == null || !value.contains('@')) {
+                return 'Informe um e-mail válido.';
+              }
+              return null;
+            },
+          ),
+          const SizedBox(height: 18),
+          const Text(
+            'SENHA',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.1,
+              color: AppTheme.textMuted,
+            ),
+          ),
+          const SizedBox(height: 8),
+          TextFormField(
+            controller: _passwordController,
+            obscureText: _obscurePassword,
+            textInputAction: TextInputAction.done,
+            onFieldSubmitted: (_) => _signIn(),
+            autofillHints: const [AutofillHints.password],
+            decoration: fieldDecoration.copyWith(
+              hintText: '••••••••',
+              suffixIcon: IconButton(
+                icon: Icon(
+                  _obscurePassword
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined,
+                  size: 20,
+                  color: AppTheme.textMuted,
+                ),
+                onPressed: () =>
+                    setState(() => _obscurePassword = !_obscurePassword),
+              ),
+            ),
+            validator: (value) {
+              if (value == null || value.isEmpty) {
+                return 'Informe sua senha.';
+              }
+              return null;
+            },
+          ),
+          if (_errorMessage != null) ...[
+            const SizedBox(height: 14),
+            Text(
+              _errorMessage!,
+              style: TextStyle(color: theme.colorScheme.error, fontSize: 13),
+            ),
+          ],
+          const SizedBox(height: 24),
+          SizedBox(
+            height: 48,
+            child: FilledButton(
+              onPressed: _loading ? null : _signIn,
+              style: FilledButton.styleFrom(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              child: _loading
+                  ? const SizedBox(
+                      height: 20,
+                      width: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Text(
+                      'Entrar',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.4,
+                      ),
+                    ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          const Text(
+            'Acesso exclusivo para membros cadastrados pelo administrador.',
+            style: TextStyle(
+              fontSize: 12,
+              color: AppTheme.textMuted,
+              height: 1.4,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EditorialPosterPanel extends StatelessWidget {
+  const _EditorialPosterPanel({required this.accent});
+  final Color accent;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(28),
+      decoration: BoxDecoration(
+        color: const Color(0xFF101218),
+        border: Border.all(color: AppTheme.borderHairline),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 36,
+            height: 4,
+            color: accent,
+          ),
+          const SizedBox(height: 20),
+          Text(
+            'Sua biblioteca\nprivada de HQs\ne Mangás.',
+            style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  height: 1.15,
+                ),
+          ),
+          const SizedBox(height: 14),
+          const Text(
+            'Leitura offline, progresso sincronizado e acervo organizado por editora, personagem e saga.',
+            style: TextStyle(
+              color: AppTheme.textMuted,
+              fontSize: 13.5,
+              height: 1.5,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ComicGutterBackgroundPainter extends CustomPainter {
+  const _ComicGutterBackgroundPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = const Color(0xFF151822)
+      ..strokeWidth = 1;
+
+    const step = 72.0;
+    for (double x = step; x < size.width; x += step) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), paint);
+    }
+    for (double y = step; y < size.height; y += step) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
