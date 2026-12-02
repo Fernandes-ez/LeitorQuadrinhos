@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../shared/widgets/chapter_cover.dart';
 import '../../../shared/widgets/drive_image.dart';
+import '../../reader/presentation/reader_page.dart';
 
 /// Detalhes da saga: sinopse, reações/favorito e lista de capítulos.
 class SagaDetailPage extends StatefulWidget {
@@ -214,24 +216,33 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
               return Column(
                 children: capitulos.map((cap) {
                   final sizeLabel = _formatBytes(cap['tamanho_bytes']);
+                  final driveFileId = (cap['drive_file_id'] as String?) ?? '';
                   return Card(
                     margin: const EdgeInsets.only(bottom: 8),
                     child: ListTile(
-                      leading: CircleAvatar(
-                        child: Text('${cap['numero'] ?? '?'}'),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      leading: SizedBox(
+                        width: 48,
+                        height: 68,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: ChapterCover(
+                            driveFileId: driveFileId,
+                            numero: cap['numero'],
+                          ),
+                        ),
                       ),
                       title: Text((cap['titulo'] as String?) ?? 'Capítulo'),
                       subtitle: sizeLabel.isNotEmpty ? Text(sizeLabel) : null,
                       trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: () {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              'Leitor de "${cap['titulo']}" será aberto na Fase 4.',
-                            ),
-                          ),
-                        );
-                      },
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => ReaderPage(capitulo: cap),
+                        ),
+                      ),
                     ),
                   );
                 }).toList(),
