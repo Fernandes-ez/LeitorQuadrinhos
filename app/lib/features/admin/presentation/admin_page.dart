@@ -100,8 +100,10 @@ class _AdminPageState extends State<AdminPage> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
           title: const Text('Novo Membro'),
-          content: SingleChildScrollView(
-            child: Form(
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 400, minWidth: 280),
+            child: SingleChildScrollView(
+              child: Form(
               key: formKey,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -160,6 +162,7 @@ class _AdminPageState extends State<AdminPage> {
                 ],
               ),
             ),
+          ),
           ),
           actions: [
             TextButton(
@@ -243,8 +246,10 @@ class _AdminPageState extends State<AdminPage> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
           title: const Text('Publicar Nova Versão (APK)'),
-          content: SingleChildScrollView(
-            child: Form(
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420, minWidth: 280),
+            child: SingleChildScrollView(
+              child: Form(
               key: formKey,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -314,6 +319,7 @@ class _AdminPageState extends State<AdminPage> {
                 ],
               ),
             ),
+          ),
           ),
           actions: [
             TextButton(
@@ -386,9 +392,14 @@ class _AdminPageState extends State<AdminPage> {
 
     return Scaffold(
       appBar: AppBar(title: const Text('Painel Admin')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
+      body: SafeArea(
+        top: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 760),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+              children: [
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -565,7 +576,10 @@ class _AdminPageState extends State<AdminPage> {
               );
             },
           ),
-        ],
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
