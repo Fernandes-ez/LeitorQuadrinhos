@@ -1,6 +1,7 @@
 .env
 *.env
 *.env.json
+*.release.json
 service-account*.json
 *credentials*.json
 .dart_tool/

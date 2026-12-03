@@ -65,10 +65,12 @@ Write-Host "`nAPK copiado para o Google Drive:" -ForegroundColor Green
 Write-Host "  - $(Join-Path $DriveDir $versionedName)"
 Write-Host "  - $(Join-Path $DriveDir $latestName)"
 
-# 4. Publicar automaticamente em app_versoes se APK_DRIVE_URL e SUPABASE_SERVICE_ROLE_KEY estiverem no .env.json
+# 4. Publicar automaticamente em app_versoes se scripts/.release.json existir
+$releaseJsonPath = Join-Path $PSScriptRoot ".release.json"
 $envData = Get-Content $envJsonPath -Raw | ConvertFrom-Json
-$targetUrl = if ($DownloadUrl) { $DownloadUrl } elseif ($envData.PSObject.Properties["APK_DRIVE_URL"]) { $envData.APK_DRIVE_URL } else { "" }
-$serviceKey = if ($envData.PSObject.Properties["SUPABASE_SERVICE_ROLE_KEY"]) { $envData.SUPABASE_SERVICE_ROLE_KEY } else { "" }
+$relData = if (Test-Path $releaseJsonPath) { Get-Content $releaseJsonPath -Raw | ConvertFrom-Json } else { $null }
+$targetUrl = if ($DownloadUrl) { $DownloadUrl } elseif ($relData -and $relData.PSObject.Properties["APK_DRIVE_URL"]) { $relData.APK_DRIVE_URL } else { "" }
+$serviceKey = if ($relData -and $relData.PSObject.Properties["SUPABASE_SERVICE_ROLE_KEY"]) { $relData.SUPABASE_SERVICE_ROLE_KEY } else { "" }
 
 if ($targetUrl -and $serviceKey) {
   $body = @{
@@ -91,6 +93,6 @@ if ($targetUrl -and $serviceKey) {
   Write-Host "Versão $verName (build $newBuild) publicada em app_versoes!" -ForegroundColor Green
 } else {
   Write-Host "`nDica: para publicar o aviso no Supabase automaticamente também," -ForegroundColor Yellow
-  Write-Host "adicione 'APK_DRIVE_URL' (link da pasta/arquivo no Drive) e 'SUPABASE_SERVICE_ROLE_KEY' no app/.env.json."
+  Write-Host "crie scripts/.release.json com 'APK_DRIVE_URL' e 'SUPABASE_SERVICE_ROLE_KEY' (nunca no .env.json)."
   Write-Host "Ou publique manualmente no Painel Admin -> Versão: $verName | Build: $newBuild"
 }
