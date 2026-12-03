@@ -84,10 +84,12 @@ if ($targetUrl -and $serviceKey) {
   } | ConvertTo-Json
 
   $headers = @{
-    "apikey"        = $serviceKey
-    "Authorization" = "Bearer $serviceKey"
-    "Content-Type"  = "application/json"
-    "Prefer"        = "return=minimal"
+    "apikey"       = $serviceKey
+    "Content-Type" = "application/json"
+    "Prefer"       = "return=minimal"
+  }
+  if ($serviceKey -like "eyJ*") {
+    $headers["Authorization"] = "Bearer $serviceKey"
   }
 
   Invoke-RestMethod -Method Post -Uri "$($envData.SUPABASE_URL)/rest/v1/app_versoes" -Headers $headers -Body $body
