@@ -11,6 +11,7 @@ import '../../auth/data/device_service.dart';
 import '../../catalog/presentation/favoritos_page.dart';
 import '../../catalog/presentation/personagens_page.dart';
 import '../../catalog/presentation/saga_detail_page.dart';
+import '../../notifications/presentation/notifications_page.dart';
 import '../../profile/presentation/profile_page.dart';
 import '../../reader/presentation/reader_page.dart';
 
@@ -44,6 +45,8 @@ class _HomePageState extends State<HomePage> {
   bool _searching = false;
   String? _selectedEditoraId;
   String? _selectedTag;
+  int _unreadNotifications = 0;
+  DateTime? _previousNotifLastSeen;
 
   @override
   void initState() {
@@ -53,8 +56,19 @@ class _HomePageState extends State<HomePage> {
     _listasFuture = _loadListasTematicas();
     _continueReadingFuture = _loadLastReading();
     _tagsFuture = _loadTags();
+    _loadUnreadNotifications();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) UpdateService.checkForUpdate(context);
+    });
+  }
+
+  Future<void> _loadUnreadNotifications() async {
+    final lastSeen = await NotificationsPage.getLastSeen();
+    final count = await NotificationsPage.fetchUnreadCount();
+    if (!mounted) return;
+    setState(() {
+      _previousNotifLastSeen = lastSeen;
+      _unreadNotifications = count;
     });
   }
 
@@ -255,6 +269,7 @@ class _HomePageState extends State<HomePage> {
       0 => 'Acervo • HQs',
       1 => 'Acervo • Mangás',
       2 => 'Meus Favoritos',
+      3 => 'Notificações',
       _ => 'Meu Perfil',
     };
 
@@ -292,6 +307,14 @@ class _HomePageState extends State<HomePage> {
         0 => _buildExploreTab(context, tipo: 'hq'),
         1 => _buildExploreTab(context, tipo: 'manga'),
         2 => const FavoritosPage(),
+        3 => NotificationsPage(
+              previousLastSeen: _previousNotifLastSeen,
+              onLoaded: () {
+                if (mounted && _unreadNotifications > 0) {
+                  setState(() => _unreadNotifications = 0);
+                }
+              },
+            ),
         _ => ProfilePage(perfil: widget.perfil),
       },
       bottomNavigationBar: Container(
@@ -301,23 +324,36 @@ class _HomePageState extends State<HomePage> {
         child: NavigationBar(
           selectedIndex: _tabIndex,
           onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
-          destinations: const [
-            NavigationDestination(
+          destinations: [
+            const NavigationDestination(
               icon: Icon(Icons.menu_book_outlined),
               selectedIcon: Icon(Icons.menu_book_rounded),
               label: 'HQs',
             ),
-            NavigationDestination(
+            const NavigationDestination(
               icon: Icon(Icons.auto_stories_outlined),
               selectedIcon: Icon(Icons.auto_stories_rounded),
               label: 'Mangás',
             ),
-            NavigationDestination(
+            const NavigationDestination(
               icon: Icon(Icons.favorite_outline_rounded),
               selectedIcon: Icon(Icons.favorite_rounded),
               label: 'Favoritos',
             ),
             NavigationDestination(
+              icon: Badge.count(
+                isLabelVisible: _unreadNotifications > 0,
+                count: _unreadNotifications,
+                child: const Icon(Icons.notifications_outlined),
+              ),
+              selectedIcon: Badge.count(
+                isLabelVisible: _unreadNotifications > 0,
+                count: _unreadNotifications,
+                child: const Icon(Icons.notifications_rounded),
+              ),
+              label: 'Avisos',
+            ),
+            const NavigationDestination(
               icon: Icon(Icons.person_outline_rounded),
               selectedIcon: Icon(Icons.person_rounded),
               label: 'Perfil',
