@@ -518,6 +518,104 @@ class _AdminPageState extends State<AdminPage> {
     setState(() => _perfisFuture = _loadPerfis());
   }
 
+  Future<void> _showEditDeviceLimitDialog(PerfilUsuario perfil) async {
+    final formKey = GlobalKey<FormState>();
+    var unlimited = perfil.limiteAparelhos <= 0;
+    final limiteCtrl = TextEditingController(
+      text: perfil.limiteAparelhos > 0 ? '${perfil.limiteAparelhos}' : '1',
+    );
+    var saving = false;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text('Aparelhos • ${perfil.nome}'),
+          content: Form(
+            key: formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (perfil.isAdmin)
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      'Contas Admin já possuem acesso ilimitado por padrão.',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                  ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Sem limite de aparelhos'),
+                  value: unlimited,
+                  onChanged: (v) => setDialogState(() => unlimited = v),
+                ),
+                if (!unlimited)
+                  TextFormField(
+                    controller: limiteCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Limite de aparelhos',
+                    ),
+                    validator: (v) {
+                      final n = int.tryParse(v ?? '');
+                      if (n == null || n < 1) return 'Informe >= 1';
+                      return null;
+                    },
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      if (!unlimited &&
+                          !(formKey.currentState?.validate() ?? false)) {
+                        return;
+                      }
+                      setDialogState(() => saving = true);
+                      final novoLimite = unlimited
+                          ? 0
+                          : (int.tryParse(limiteCtrl.text.trim()) ?? 1);
+                      try {
+                        await _client
+                            .from('perfis')
+                            .update({'limite_aparelhos': novoLimite})
+                            .eq('id', perfil.id);
+                        if (ctx.mounted) Navigator.of(ctx).pop(true);
+                      } catch (e) {
+                        setDialogState(() => saving = false);
+                        if (ctx.mounted) {
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            SnackBar(content: Text('Erro ao salvar: $e')),
+                          );
+                        }
+                      }
+                    },
+              child: Text(saving ? 'Salvando...' : 'Salvar'),
+            ),
+          ],
+        ),
+      ),
+    );
+    limiteCtrl.dispose();
+    if (saved == true && mounted) {
+      setState(() => _perfisFuture = _loadPerfis());
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Limite de aparelhos de "${perfil.nome}" atualizado!'),
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -695,12 +793,18 @@ class _AdminPageState extends State<AdminPage> {
                         style: const TextStyle(fontWeight: FontWeight.w600),
                       ),
                       subtitle: Text(
-                        'Aparelhos: ${p.aparelhos.length}/${p.limiteAparelhos} • '
+                        'Aparelhos: ${p.aparelhos.length}/'
+                        '${p.hasUnlimitedDevices ? 'Ilimitado' : '${p.limiteAparelhos}'} • '
                         '${p.ativo ? 'Ativo' : 'Desativado'}',
                       ),
                       trailing: Wrap(
                         spacing: 4,
                         children: [
+                          IconButton(
+                            tooltip: 'Editar limite de aparelhos',
+                            icon: const Icon(Icons.edit_outlined),
+                            onPressed: () => _showEditDeviceLimitDialog(p),
+                          ),
                           IconButton(
                             tooltip: 'Resetar aparelhos',
                             icon: const Icon(Icons.phonelink_erase_rounded),

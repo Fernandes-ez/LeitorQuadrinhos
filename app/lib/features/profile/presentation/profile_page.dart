@@ -318,7 +318,9 @@ class _ProfilePageState extends State<ProfilePage> {
         ),
         const SizedBox(height: 20),
         Text(
-          'Aparelhos (${widget.perfil.aparelhos.length}/${widget.perfil.limiteAparelhos})',
+          widget.perfil.hasUnlimitedDevices
+              ? 'Aparelhos (${widget.perfil.aparelhos.length} / Ilimitado)'
+              : 'Aparelhos (${widget.perfil.aparelhos.length}/${widget.perfil.limiteAparelhos})',
           style: theme.textTheme.titleMedium?.copyWith(
             fontWeight: FontWeight.bold,
           ),

@@ -19,6 +19,9 @@ class PerfilUsuario {
   final int limiteAparelhos;
   final List<Map<String, dynamic>> aparelhos;
 
+  /// Administradores ou contas com limite <= 0 não possuem limite de aparelhos.
+  bool get hasUnlimitedDevices => isAdmin || limiteAparelhos <= 0;
+
   factory PerfilUsuario.fromMap(Map<String, dynamic> map) {
     final rawDevices = (map['aparelhos'] as List<dynamic>?) ?? const [];
     return PerfilUsuario(
@@ -133,7 +136,8 @@ class DeviceService {
       return DeviceAuthorized(perfil, device.id);
     }
 
-    if (perfil.aparelhos.length >= perfil.limiteAparelhos) {
+    if (!perfil.hasUnlimitedDevices &&
+        perfil.aparelhos.length >= perfil.limiteAparelhos) {
       return DeviceBlocked(
         'Limite de aparelhos atingido',
         'Esta conta permite até ${perfil.limiteAparelhos} aparelho(s). '
