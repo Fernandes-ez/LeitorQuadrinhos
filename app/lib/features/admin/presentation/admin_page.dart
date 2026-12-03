@@ -228,6 +228,131 @@ class _AdminPageState extends State<AdminPage> {
     );
   }
 
+  Future<void> _showPublishVersionDialog() async {
+    final formKey = GlobalKey<FormState>();
+    final versaoCtrl = TextEditingController(text: '1.0.1');
+    final buildCtrl = TextEditingController(text: '2');
+    final urlCtrl = TextEditingController();
+    final notasCtrl = TextEditingController();
+    var obrigatoria = false;
+    var submitting = false;
+    String? errorText;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Publicar Nova Versão (APK)'),
+          content: SingleChildScrollView(
+            child: Form(
+              key: formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    controller: versaoCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Versão (ex: 1.0.1)',
+                    ),
+                    validator: (v) =>
+                        (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: buildCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Build Number (ex: 2)',
+                    ),
+                    validator: (v) =>
+                        (int.tryParse(v ?? '') == null) ? 'Número inválido' : null,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: urlCtrl,
+                    keyboardType: TextInputType.url,
+                    decoration: const InputDecoration(
+                      labelText: 'Link do APK no Google Drive',
+                      hintText: 'https://drive.google.com/...',
+                    ),
+                    validator: (v) => (v == null || !v.trim().startsWith('http'))
+                        ? 'Informe uma URL válida'
+                        : null,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: notasCtrl,
+                    maxLines: 2,
+                    decoration: const InputDecoration(
+                      labelText: 'Novidades (opcional)',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Atualização obrigatória'),
+                    value: obrigatoria,
+                    onChanged: (v) => setDialogState(() => obrigatoria = v),
+                  ),
+                  if (errorText != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      errorText!,
+                      style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: submitting ? null : () => Navigator.of(ctx).pop(),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: submitting
+                  ? null
+                  : () async {
+                      if (!(formKey.currentState?.validate() ?? false)) return;
+                      setDialogState(() {
+                        submitting = true;
+                        errorText = null;
+                      });
+                      try {
+                        await _client.from('app_versoes').insert({
+                          'plataforma': 'android',
+                          'versao': versaoCtrl.text.trim(),
+                          'build_number': int.parse(buildCtrl.text.trim()),
+                          'download_url': urlCtrl.text.trim(),
+                          'notas': notasCtrl.text.trim(),
+                          'obrigatoria': obrigatoria,
+                        });
+                        if (ctx.mounted) Navigator.of(ctx).pop();
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'Versão ${versaoCtrl.text.trim()} publicada!',
+                              ),
+                            ),
+                          );
+                        }
+                      } catch (e) {
+                        setDialogState(() {
+                          errorText = e.toString();
+                          submitting = false;
+                        });
+                      }
+                    },
+              child: const Text('Publicar'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _resetDevices(PerfilUsuario perfil) async {
     await _client
         .from('perfis')
@@ -289,6 +414,23 @@ class _AdminPageState extends State<AdminPage> {
                     Text(_scanResult!, style: theme.textTheme.bodyMedium),
                   ],
                 ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.system_update_rounded),
+              title: const Text(
+                'Atualização do APK (Android)',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              subtitle: const Text(
+                'Cadastrar novo link do Drive para avisar os membros no app.',
+              ),
+              trailing: FilledButton.tonal(
+                onPressed: _showPublishVersionDialog,
+                child: const Text('Publicar'),
               ),
             ),
           ),

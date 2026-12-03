@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../shared/services/update_service.dart';
 import '../../../shared/widgets/chapter_cover.dart';
 import '../../../shared/widgets/club_emblem.dart';
 import '../../../shared/widgets/smart_cover.dart';
@@ -46,6 +47,9 @@ class _HomePageState extends State<HomePage> {
     _editorasFuture = _loadEditoras();
     _recomendacoesFuture = _loadRecomendacoes();
     _continueReadingFuture = _loadLastReading();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) UpdateService.checkForUpdate(context);
+    });
   }
 
   @override
