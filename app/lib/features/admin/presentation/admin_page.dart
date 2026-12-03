@@ -275,9 +275,19 @@ class _AdminPageState extends State<AdminPage> {
                       labelText: 'Link do APK no Google Drive',
                       hintText: 'https://drive.google.com/...',
                     ),
-                    validator: (v) => (v == null || !v.trim().startsWith('http'))
-                        ? 'Informe uma URL válida'
-                        : null,
+                    validator: (v) {
+                      final clean = (v ?? '').replaceAll(
+                        RegExp(r'[\u200B-\u200D\uFEFF\s]+'),
+                        '',
+                      );
+                      final uri = Uri.tryParse(clean);
+                      if (uri == null ||
+                          (uri.scheme != 'http' && uri.scheme != 'https') ||
+                          uri.host.isEmpty) {
+                        return 'Informe uma URL válida';
+                      }
+                      return null;
+                    },
                   ),
                   const SizedBox(height: 12),
                   TextFormField(
@@ -324,7 +334,10 @@ class _AdminPageState extends State<AdminPage> {
                           'plataforma': 'android',
                           'versao': versaoCtrl.text.trim(),
                           'build_number': int.parse(buildCtrl.text.trim()),
-                          'download_url': urlCtrl.text.trim(),
+                          'download_url': urlCtrl.text.replaceAll(
+                            RegExp(r'[\u200B-\u200D\uFEFF\s]+'),
+                            '',
+                          ),
                           'notas': notasCtrl.text.trim(),
                           'obrigatoria': obrigatoria,
                         });
