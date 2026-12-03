@@ -1,3 +1,4 @@
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import {
   corsHeaders,
   getGoogleAccessToken,
@@ -159,22 +160,39 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const auth = await requireAuthenticatedPerfil(req);
-    if ('error' in auth) {
-      return new Response(JSON.stringify({ error: auth.error }), {
-        status: auth.status,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
-    }
+    const cronHeader = req.headers.get('x-cron-secret');
+    const expectedCron = Deno.env.get('DRIVE_SCAN_CRON_SECRET');
+    let adminClient;
 
-    if (!auth.perfil.is_admin) {
-      return new Response(
-        JSON.stringify({ error: 'Apenas administradores podem escanear.' }),
-        {
-          status: 403,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        },
+    if (
+      cronHeader &&
+      expectedCron &&
+      expectedCron.length >= 16 &&
+      cronHeader === expectedCron
+    ) {
+      adminClient = createClient(
+        Deno.env.get('SUPABASE_URL')!,
+        Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
       );
+    } else {
+      const auth = await requireAuthenticatedPerfil(req);
+      if ('error' in auth) {
+        return new Response(JSON.stringify({ error: auth.error }), {
+          status: auth.status,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      if (!auth.perfil.is_admin) {
+        return new Response(
+          JSON.stringify({ error: 'Apenas administradores podem escanear.' }),
+          {
+            status: 403,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          },
+        );
+      }
+      adminClient = auth.adminClient;
     }
 
     const rootFolderId = Deno.env.get('DRIVE_ROOT_FOLDER_ID');
@@ -183,7 +201,6 @@ Deno.serve(async (req) => {
     }
 
     const accessToken = await getGoogleAccessToken(getServiceAccount());
-    const { adminClient } = auth;
 
     const counts = { editoras: 0, personagens: 0, sagas: 0, capitulos: 0 };
 
