@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../shared/widgets/smart_cover.dart';
+import 'saga_detail_page.dart';
 import 'sagas_page.dart';
 
 /// Lista de personagens/franquias de uma editora com cards cinematográficos.
@@ -29,7 +30,7 @@ class _PersonagensPageState extends State<PersonagensPage> {
   Future<List<Map<String, dynamic>>> _loadPersonagens() async {
     final rows = await Supabase.instance.client
         .from('personagens')
-        .select('*, sagas(capa_drive_id, capitulos(drive_file_id))')
+        .select('*, sagas(*, capitulos(drive_file_id))')
         .eq('editora_id', widget.editora['id'] as String)
         .order('nome', ascending: true);
     return (rows as List<dynamic>)
@@ -81,7 +82,9 @@ class _PersonagensPageState extends State<PersonagensPage> {
           final personagens = snapshot.data ?? const [];
           if (personagens.isEmpty) {
             return const Center(
-              child: Text('Nenhum personagem encontrado nesta editora.'),
+              child: Text(
+                'Nenhum personagem ou universo encontrado nesta editora.',
+              ),
             );
           }
 
@@ -97,14 +100,23 @@ class _PersonagensPageState extends State<PersonagensPage> {
             itemBuilder: (context, index) {
               final personagem = personagens[index];
               final cover = _resolveCover(personagem);
-              final sagasCount =
-                  ((personagem['sagas'] as List<dynamic>?) ?? const []).length;
+              final sagas = (personagem['sagas'] as List<dynamic>?) ?? const [];
+              final sagasCount = sagas.length;
+              final isDirectSingleSaga = sagasCount == 1 &&
+                  (sagas.first as Map)['drive_folder_id'] ==
+                      personagem['drive_folder_id'];
               return Card(
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (_) => SagasPage(personagem: personagem),
+                      builder: (_) => isDirectSingleSaga
+                          ? SagaDetailPage(
+                              saga: Map<String, dynamic>.from(
+                                sagas.first as Map,
+                              ),
+                            )
+                          : SagasPage(personagem: personagem),
                     ),
                   ),
                   child: Stack(
