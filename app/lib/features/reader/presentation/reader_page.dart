@@ -38,6 +38,7 @@ class _ReaderPageState extends State<ReaderPage> {
   bool _pdfInitialJumped = false;
 
   LoadedComic? _comic;
+  Map<String, dynamic>? _resolvedNextCapitulo;
   String? _error;
   double _progress = 0;
   int _currentPage = 1; // 1-indexed
@@ -55,16 +56,40 @@ class _ReaderPageState extends State<ReaderPage> {
   @override
   void initState() {
     super.initState();
+    _resolvedNextCapitulo = widget.nextCapitulo;
+    _webtoonController.addListener(_onWebtoonScroll);
     _load();
   }
 
   @override
   void dispose() {
     _persistProgress();
+    _webtoonController.removeListener(_onWebtoonScroll);
     _pageController?.dispose();
     _doublePageController?.dispose();
     _webtoonController.dispose();
     super.dispose();
+  }
+
+  void _onWebtoonScroll() {
+    if (!mounted || _totalPages <= 0 || !_webtoonController.hasClients) return;
+    final pos = _webtoonController.position;
+    if (pos.maxScrollExtent <= 0) return;
+
+    final ratio = (pos.pixels / pos.maxScrollExtent).clamp(0.0, 1.0);
+    final atBottom = pos.pixels >= pos.maxScrollExtent - 60;
+    final estimated = atBottom
+        ? _totalPages
+        : (1 + (ratio * (_totalPages - 1)).round()).clamp(1, _totalPages);
+
+    if (estimated != _currentPage) {
+      setState(() => _currentPage = estimated);
+      if (atBottom) {
+        _persistProgress();
+      }
+    } else if (atBottom && !_promptedCompletion) {
+      _persistProgress();
+    }
   }
 
   Future<void> _load() async {
@@ -107,7 +132,27 @@ class _ReaderPageState extends State<ReaderPage> {
           });
       }
 
-      final next = widget.nextCapitulo;
+      var next = _resolvedNextCapitulo;
+      if (next == null) {
+        final sagaId = widget.capitulo['saga_id'] as String?;
+        final numero = widget.capitulo['numero'];
+        if (sagaId != null && numero != null) {
+          try {
+            final row = await Supabase.instance.client
+                .from('capitulos')
+                .select()
+                .eq('saga_id', sagaId)
+                .gt('numero', numero)
+                .order('numero', ascending: true)
+                .limit(1)
+                .maybeSingle();
+            if (row != null && mounted) {
+              next = Map<String, dynamic>.from(row);
+              setState(() => _resolvedNextCapitulo = next);
+            }
+          } catch (_) {}
+        }
+      }
       if (next != null) {
         _service.prefetchChapter(
           capituloId: next['id'] as String,
@@ -150,7 +195,7 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   Future<void> _showCompletionPrompt() async {
-    final next = widget.nextCapitulo;
+    final next = _resolvedNextCapitulo;
     await showModalBottomSheet<void>(
       context: context,
       builder: (ctx) => SafeArea(
@@ -503,6 +548,98 @@ class _ReaderPageState extends State<ReaderPage> {
     return _cachedPdfWidget!;
   }
 
+  Widget _buildWebtoonEndFooter(BuildContext context) {
+    final next = _resolvedNextCapitulo;
+    final theme = Theme.of(context);
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 20, 16, 88),
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: const Color(0xFF14161D),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFF262A36)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Fim do capítulo',
+            style: theme.textTheme.titleMedium?.copyWith(
+              color: Colors.white,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'O que achou desta saga?',
+            style: TextStyle(color: Colors.white70, fontSize: 13),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              ActionChip(
+                label: const Text('❤️ Amei'),
+                onPressed: () {
+                  _saveSagaReaction(2);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Avaliação salva!')),
+                  );
+                },
+              ),
+              ActionChip(
+                label: const Text('👍 Curti'),
+                onPressed: () {
+                  _saveSagaReaction(1);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Avaliação salva!')),
+                  );
+                },
+              ),
+              ActionChip(
+                label: const Text('👎 Não curti'),
+                onPressed: () {
+                  _saveSagaReaction(-1);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Avaliação salva!')),
+                  );
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              OutlinedButton.icon(
+                onPressed: () => showChapterCommentsSheet(
+                  context,
+                  capituloId: _capituloId,
+                  capituloTitulo: _titulo,
+                ),
+                icon: const Icon(Icons.forum_outlined, size: 18),
+                label: const Text('Comentários'),
+              ),
+              const Spacer(),
+              if (next != null)
+                FilledButton.icon(
+                  onPressed: () {
+                    Navigator.of(context).pushReplacement(
+                      MaterialPageRoute(
+                        builder: (_) => ReaderPage(capitulo: next),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+                  label: const Text('Próximo capítulo'),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildCbzView(LazyCbzBook book, ReaderMode mode) {
     if (mode == ReaderMode.webtoon) {
       return GestureDetector(
@@ -511,8 +648,11 @@ class _ReaderPageState extends State<ReaderPage> {
           key: PageStorageKey('webtoon_$_capituloId'),
           controller: _webtoonController,
           cacheExtent: 1500,
-          itemCount: book.pageCount,
+          itemCount: book.pageCount + 1,
           itemBuilder: (context, index) {
+            if (index == book.pageCount) {
+              return _buildWebtoonEndFooter(context);
+            }
             return _LazyCbzImage(
               key: ValueKey('cbz_${_capituloId}_webtoon_$index'),
               book: book,
@@ -535,8 +675,10 @@ class _ReaderPageState extends State<ReaderPage> {
             : const PageScrollPhysics(),
         itemCount: spreadCount,
         onPageChanged: (spreadIdx) {
+          final isLastSpread = spreadIdx >= spreadCount - 1;
           setState(() {
-            _currentPage = (spreadIdx * 2) + 1;
+            _currentPage =
+                isLastSpread ? book.pageCount : (spreadIdx * 2) + 1;
             _isZoomed = false;
           });
           _persistProgress();
