@@ -67,7 +67,7 @@ class _ChapterCommentsSheetState extends State<_ChapterCommentsSheet> {
     final rows = await _client
         .from('comentarios')
         .select(
-          'id, usuario_id, parent_id, texto, contem_spoiler, criado_em, perfis(nome)',
+          'id, usuario_id, parent_id, texto, contem_spoiler, criado_em, perfis!comentarios_usuario_id_fkey(nome)',
         )
         .eq('capitulo_id', widget.capituloId)
         .order('criado_em', ascending: true);
