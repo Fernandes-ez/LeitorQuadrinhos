@@ -4,11 +4,58 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/theme/app_theme.dart';
 import 'chat_room_page.dart';
 
-/// Lista de grupos de chat (públicos e privados) estilo WhatsApp.
+/// Lista de conversas privadas (DM) e grupos de chat (públicos e privados).
 class ChatGroupsPage extends StatefulWidget {
   const ChatGroupsPage({super.key});
 
-  /// Conta quantos grupos em que o usuário participa têm mensagens não lidas.
+  /// Abre ou cria uma conversa privada 1-para-1 com [userId] e navega para a sala.
+  static Future<void> openDmWith(
+    BuildContext context, {
+    required String userId,
+    String? userName,
+  }) async {
+    final client = Supabase.instance.client;
+    final grupoId = await client.rpc(
+      'obter_ou_criar_dm',
+      params: {'p_outro_usuario_id': userId},
+    ) as String;
+    final row = await client
+        .from('chat_grupos')
+        .select('*')
+        .eq('id', grupoId)
+        .single();
+    final grupo = Map<String, dynamic>.from(row);
+    grupo['_dmPeerId'] = userId;
+    if (userName != null) grupo['_dmPeerName'] = userName;
+    if (!context.mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => ChatRoomPage(grupo: grupo)),
+    );
+  }
+
+  /// Retorna os IDs de membros que se seguem mutuamente com o usuário atual.
+  static Future<Set<String>> fetchMutualFollowerIds() async {
+    final client = Supabase.instance.client;
+    final uid = client.auth.currentUser?.id;
+    if (uid == null) return const {};
+    try {
+      final results = await Future.wait([
+        client.from('seguidores').select('seguido_id').eq('seguidor_id', uid),
+        client.from('seguidores').select('seguidor_id').eq('seguido_id', uid),
+      ]);
+      final following = (results[0] as List<dynamic>)
+          .map((e) => (e as Map)['seguido_id'] as String)
+          .toSet();
+      final followers = (results[1] as List<dynamic>)
+          .map((e) => (e as Map)['seguidor_id'] as String)
+          .toSet();
+      return following.intersection(followers);
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  /// Conta quantas conversas/grupos em que o usuário participa têm mensagens não lidas.
   static Future<int> fetchTotalUnread() async {
     final client = Supabase.instance.client;
     final uid = client.auth.currentUser?.id;
@@ -53,6 +100,7 @@ class _ChatGroupsPageState extends State<ChatGroupsPage> {
   final _client = Supabase.instance.client;
   late Future<
       ({
+        List<Map<String, dynamic>> dms,
         List<Map<String, dynamic>> meusGrupos,
         List<Map<String, dynamic>> publicosDisponiveis,
       })> _groupsFuture;
@@ -65,12 +113,14 @@ class _ChatGroupsPageState extends State<ChatGroupsPage> {
 
   Future<
       ({
+        List<Map<String, dynamic>> dms,
         List<Map<String, dynamic>> meusGrupos,
         List<Map<String, dynamic>> publicosDisponiveis,
       })> _loadGroups() async {
     final uid = _client.auth.currentUser?.id;
     if (uid == null) {
       return (
+        dms: <Map<String, dynamic>>[],
         meusGrupos: <Map<String, dynamic>>[],
         publicosDisponiveis: <Map<String, dynamic>>[],
       );
@@ -96,6 +146,7 @@ class _ChatGroupsPageState extends State<ChatGroupsPage> {
       memberships[m['grupo_id'] as String] = m;
     }
 
+    final dms = <Map<String, dynamic>>[];
     final meusGrupos = <Map<String, dynamic>>[];
     final publicosDisponiveis = <Map<String, dynamic>>[];
 
@@ -105,17 +156,36 @@ class _ChatGroupsPageState extends State<ChatGroupsPage> {
       if (mem != null) {
         g['_papel'] = mem['papel'];
         g['_ultimo_acesso_em'] = mem['ultimo_acesso_em'];
-        meusGrupos.add(g);
-      } else if (g['privado'] != true) {
+        if (g['is_dm'] == true) {
+          dms.add(g);
+        } else {
+          meusGrupos.add(g);
+        }
+      } else if (g['privado'] != true && g['is_dm'] != true) {
         publicosDisponiveis.add(g);
       }
     }
 
-    // Carrega última mensagem e contagem de não lidas para os grupos em que participa
-    await Future.wait(meusGrupos.map((g) async {
+    final joined = [...dms, ...meusGrupos];
+    await Future.wait(joined.map((g) async {
       final gid = g['id'] as String;
       final lastSeen = g['_ultimo_acesso_em'] as String?;
       try {
+        if (g['is_dm'] == true) {
+          final peerRows = await _client
+              .from('chat_membros')
+              .select('usuario_id, perfis(id, nome)')
+              .eq('grupo_id', gid)
+              .neq('usuario_id', uid)
+              .limit(1);
+          if ((peerRows as List<dynamic>).isNotEmpty) {
+            final peer = peerRows.first as Map;
+            final perfil = peer['perfis'] as Map?;
+            g['_dmPeerId'] = peer['usuario_id'];
+            g['_dmPeerName'] = (perfil?['nome'] as String?) ?? 'Membro';
+          }
+        }
+
         final lastMsgs = await _client
             .from('chat_mensagens')
             .select('texto, saga_id, capitulo_id, criado_em, perfis(nome)')
@@ -139,6 +209,7 @@ class _ChatGroupsPageState extends State<ChatGroupsPage> {
     }));
 
     return (
+      dms: dms,
       meusGrupos: meusGrupos,
       publicosDisponiveis: publicosDisponiveis,
     );
@@ -165,6 +236,90 @@ class _ChatGroupsPageState extends State<ChatGroupsPage> {
     _refresh();
   }
 
+  Future<List<Map<String, dynamic>>> _loadSortedMembersForPicker() async {
+    final uid = _client.auth.currentUser?.id;
+    if (uid == null) return const [];
+    final results = await Future.wait<dynamic>([
+      _client
+          .from('perfis')
+          .select('id, nome')
+          .eq('ativo', true)
+          .neq('id', uid)
+          .order('nome', ascending: true),
+      ChatGroupsPage.fetchMutualFollowerIds(),
+    ]);
+    final mutuals = results[1] as Set<String>;
+    final list = (results[0] as List<dynamic>).map((e) {
+      final m = Map<String, dynamic>.from(e as Map);
+      m['_mutual'] = mutuals.contains(m['id']);
+      return m;
+    }).toList();
+    list.sort((a, b) {
+      final am = a['_mutual'] == true ? 0 : 1;
+      final bm = b['_mutual'] == true ? 0 : 1;
+      if (am != bm) return am.compareTo(bm);
+      return ((a['nome'] as String?) ?? '')
+          .compareTo((b['nome'] as String?) ?? '');
+    });
+    return list;
+  }
+
+  Future<void> _showNewDmDialog() async {
+    final members = await _loadSortedMembersForPicker();
+    if (!mounted) return;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Nova conversa privada'),
+        content: members.isEmpty
+            ? const Text('Nenhum outro membro ativo encontrado.')
+            : SizedBox(
+                width: 340,
+                height: 320,
+                child: ListView.builder(
+                  itemCount: members.length,
+                  itemBuilder: (_, i) {
+                    final m = members[i];
+                    final nome = (m['nome'] as String?) ?? 'Membro';
+                    final isMutual = m['_mutual'] == true;
+                    return ListTile(
+                      leading: CircleAvatar(
+                        child: Text(
+                          nome.isNotEmpty ? nome[0].toUpperCase() : 'M',
+                        ),
+                      ),
+                      title: Text(nome),
+                      subtitle: isMutual
+                          ? const Text(
+                              'Vocês se seguem mutuamente',
+                              style: TextStyle(fontSize: 11),
+                            )
+                          : null,
+                      trailing: const Icon(Icons.chat_bubble_outline_rounded),
+                      onTap: () async {
+                        Navigator.of(ctx).pop();
+                        await ChatGroupsPage.openDmWith(
+                          context,
+                          userId: m['id'] as String,
+                          userName: nome,
+                        );
+                        if (mounted) _refresh();
+                      },
+                    );
+                  },
+                ),
+              ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Fechar'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _showCreateGroupDialog() async {
     final uid = _client.auth.currentUser?.id;
     if (uid == null) return;
@@ -181,22 +336,17 @@ class _ChatGroupsPageState extends State<ChatGroupsPage> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) {
           if (privado && membros == null) {
-            _client
-                .from('perfis')
-                .select('id, nome')
-                .eq('ativo', true)
-                .neq('id', uid)
-                .order('nome', ascending: true)
-                .then((rows) {
+            _loadSortedMembersForPicker().then((list) {
               if (ctx.mounted) {
-                setDialogState(() {
-                  membros = (rows as List<dynamic>)
-                      .map((e) => Map<String, dynamic>.from(e as Map))
-                      .toList();
-                });
+                setDialogState(() => membros = list);
               }
             });
           }
+
+          final mutualIds = (membros ?? const [])
+              .where((m) => m['_mutual'] == true)
+              .map((m) => m['id'] as String)
+              .toList();
 
           return AlertDialog(
             title: const Text('Novo Grupo de Chat'),
@@ -234,14 +384,26 @@ class _ChatGroupsPageState extends State<ChatGroupsPage> {
                     ),
                     if (privado) ...[
                       const SizedBox(height: 8),
-                      const Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          'Convidar membros:',
-                          style: TextStyle(fontWeight: FontWeight.w600),
-                        ),
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              'Convidar membros:',
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                          if (mutualIds.isNotEmpty)
+                            TextButton(
+                              onPressed: () {
+                                setDialogState(() {
+                                  selectedMemberIds.addAll(mutualIds);
+                                });
+                              },
+                              child: const Text('Selecionar mútuos'),
+                            ),
+                        ],
                       ),
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 4),
                       if (membros == null)
                         const Padding(
                           padding: EdgeInsets.all(12),
@@ -254,17 +416,24 @@ class _ChatGroupsPageState extends State<ChatGroupsPage> {
                         )
                       else
                         ConstrainedBox(
-                          constraints: const BoxConstraints(maxHeight: 180),
+                          constraints: const BoxConstraints(maxHeight: 200),
                           child: ListView.builder(
                             shrinkWrap: true,
                             itemCount: membros!.length,
                             itemBuilder: (_, i) {
                               final m = membros![i];
                               final id = m['id'] as String;
+                              final isMutual = m['_mutual'] == true;
                               return CheckboxListTile(
                                 dense: true,
                                 contentPadding: EdgeInsets.zero,
                                 title: Text((m['nome'] as String?) ?? 'Membro'),
+                                subtitle: isMutual
+                                    ? const Text(
+                                        'Seguem mutuamente',
+                                        style: TextStyle(fontSize: 11),
+                                      )
+                                    : null,
                                 value: selectedMemberIds.contains(id),
                                 onChanged: (checked) {
                                   setDialogState(() {
@@ -372,7 +541,14 @@ class _ChatGroupsPageState extends State<ChatGroupsPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Grupos do Clube'),
+        title: const Text('Conversas e Grupos'),
+        actions: [
+          IconButton(
+            tooltip: 'Nova conversa privada',
+            icon: const Icon(Icons.person_add_alt_1_outlined),
+            onPressed: _showNewDmDialog,
+          ),
+        ],
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _showCreateGroupDialog,
@@ -393,8 +569,8 @@ class _ChatGroupsPageState extends State<ChatGroupsPage> {
                 child: Padding(
                   padding: const EdgeInsets.all(24),
                   child: Text(
-                    'Erro ao carregar grupos.\n'
-                    'Verifique se a migration do chat já foi executada no Supabase.\n\n'
+                    'Erro ao carregar conversas.\n'
+                    'Verifique se as migrations do chat já foram executadas no Supabase.\n\n'
                     '${snapshot.error}',
                     textAlign: TextAlign.center,
                   ),
@@ -403,7 +579,9 @@ class _ChatGroupsPageState extends State<ChatGroupsPage> {
             }
 
             final data = snapshot.data!;
-            if (data.meusGrupos.isEmpty && data.publicosDisponiveis.isEmpty) {
+            if (data.dms.isEmpty &&
+                data.meusGrupos.isEmpty &&
+                data.publicosDisponiveis.isEmpty) {
               return ListView(
                 padding: const EdgeInsets.all(32),
                 children: [
@@ -415,7 +593,7 @@ class _ChatGroupsPageState extends State<ChatGroupsPage> {
                   ),
                   const SizedBox(height: 16),
                   const Text(
-                    'Nenhum grupo criado ainda.\nCrie o primeiro grupo para conversar e indicar HQs!',
+                    'Nenhuma conversa ainda.\nInicie uma conversa privada ou crie um grupo!',
                     textAlign: TextAlign.center,
                     style: TextStyle(color: AppTheme.textMuted),
                   ),
@@ -426,6 +604,57 @@ class _ChatGroupsPageState extends State<ChatGroupsPage> {
             return ListView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
               children: [
+                if (data.dms.isNotEmpty) ...[
+                  Text(
+                    'Conversas Privadas',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  ...data.dms.map((dm) {
+                    final peerName =
+                        (dm['_dmPeerName'] as String?) ?? 'Conversa privada';
+                    final unread = (dm['_unread'] as int?) ?? 0;
+                    final lastMsg = dm['_lastMsg'] as Map<String, dynamic>?;
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      child: ListTile(
+                        leading: CircleAvatar(
+                          backgroundColor: theme.colorScheme.primaryContainer,
+                          child: Text(
+                            peerName.isNotEmpty
+                                ? peerName[0].toUpperCase()
+                                : 'M',
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                        title: Text(
+                          peerName,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: Text(
+                          _previewText(lastMsg, 'Conversa privada 1-para-1'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: AppTheme.textMuted),
+                        ),
+                        trailing: unread > 0
+                            ? Badge.count(count: unread)
+                            : const Icon(Icons.chevron_right_rounded),
+                        onTap: () async {
+                          await Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => ChatRoomPage(grupo: dm),
+                            ),
+                          );
+                          _refresh();
+                        },
+                      ),
+                    );
+                  }),
+                  const SizedBox(height: 18),
+                ],
                 if (data.meusGrupos.isNotEmpty) ...[
                   Text(
                     'Meus Grupos',
@@ -490,7 +719,8 @@ class _ChatGroupsPageState extends State<ChatGroupsPage> {
                       margin: const EdgeInsets.only(bottom: 8),
                       child: ListTile(
                         leading: CircleAvatar(
-                          backgroundColor: theme.colorScheme.surfaceContainerHighest,
+                          backgroundColor:
+                              theme.colorScheme.surfaceContainerHighest,
                           child: const Icon(Icons.public_rounded, size: 20),
                         ),
                         title: Text(

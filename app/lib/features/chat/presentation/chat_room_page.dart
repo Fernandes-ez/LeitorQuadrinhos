@@ -6,6 +6,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../shared/widgets/smart_cover.dart';
 import '../../catalog/presentation/saga_detail_page.dart';
 import '../../profile/presentation/public_profile_page.dart';
+import 'chat_groups_page.dart';
 
 /// Sala de chat em grupo estilo WhatsApp com swipe-to-reply e cards de sagas/capítulos.
 class ChatRoomPage extends StatefulWidget {
@@ -392,19 +393,18 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                           ),
                     ),
                   ),
-                  if (_isGroupAdmin)
-                    TextButton.icon(
-                      onPressed: () {
-                        Navigator.of(ctx).pop();
-                        _showAddMemberDialog(
-                          members
-                              .map((m) => m['usuario_id'] as String)
-                              .toSet(),
-                        );
-                      },
-                      icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
-                      label: const Text('Adicionar'),
-                    ),
+                  TextButton.icon(
+                    onPressed: () {
+                      Navigator.of(ctx).pop();
+                      _showAddMemberDialog(
+                        members
+                            .map((m) => m['usuario_id'] as String)
+                            .toSet(),
+                      );
+                    },
+                    icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
+                    label: Text(_isGroupAdmin ? 'Adicionar' : 'Add mútuos'),
+                  ),
                 ],
               ),
               const SizedBox(height: 8),
@@ -464,23 +464,46 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   }
 
   Future<void> _showAddMemberDialog(Set<String> existingIds) async {
-    final rows = await _client
-        .from('perfis')
-        .select('id, nome')
-        .eq('ativo', true)
-        .order('nome', ascending: true);
-    final candidates = (rows as List<dynamic>)
+    final results = await Future.wait<dynamic>([
+      _client
+          .from('perfis')
+          .select('id, nome')
+          .eq('ativo', true)
+          .order('nome', ascending: true),
+      ChatGroupsPage.fetchMutualFollowerIds(),
+    ]);
+    final mutuals = results[1] as Set<String>;
+    final candidates = (results[0] as List<dynamic>)
         .map((e) => Map<String, dynamic>.from(e as Map))
-        .where((p) => !existingIds.contains(p['id']))
+        .where((p) {
+          final id = p['id'] as String;
+          if (existingIds.contains(id)) return false;
+          return _isGroupAdmin || mutuals.contains(id);
+        })
         .toList();
+    candidates.sort((a, b) {
+      final am = mutuals.contains(a['id']) ? 0 : 1;
+      final bm = mutuals.contains(b['id']) ? 0 : 1;
+      if (am != bm) return am.compareTo(bm);
+      return ((a['nome'] as String?) ?? '')
+          .compareTo((b['nome'] as String?) ?? '');
+    });
     if (!mounted) return;
 
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Adicionar ao grupo'),
+        title: Text(
+          _isGroupAdmin
+              ? 'Adicionar ao grupo'
+              : 'Adicionar amigos mútuos',
+        ),
         content: candidates.isEmpty
-            ? const Text('Todos os membros ativos já estão neste grupo.')
+            ? Text(
+                _isGroupAdmin
+                    ? 'Todos os membros ativos já estão neste grupo.'
+                    : 'Nenhum amigo mútuo disponível para adicionar.',
+              )
             : SizedBox(
                 width: 320,
                 child: ListView.builder(
@@ -488,8 +511,15 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                   itemCount: candidates.length,
                   itemBuilder: (_, i) {
                     final p = candidates[i];
+                    final isMutual = mutuals.contains(p['id']);
                     return ListTile(
                       title: Text((p['nome'] as String?) ?? 'Membro'),
+                      subtitle: isMutual
+                          ? const Text(
+                              'Seguem mutuamente',
+                              style: TextStyle(fontSize: 11),
+                            )
+                          : null,
                       trailing: const Icon(Icons.add_rounded),
                       onTap: () async {
                         await _client.from('chat_membros').insert({
@@ -547,28 +577,50 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final nomeGrupo = (widget.grupo['nome'] as String?) ?? 'Grupo';
+    final isDm = widget.grupo['is_dm'] == true;
+    final dmPeerId = widget.grupo['_dmPeerId'] as String?;
+    final dmPeerName = widget.grupo['_dmPeerName'] as String?;
+    final nomeGrupo = isDm
+        ? (dmPeerName ?? 'Conversa privada')
+        : ((widget.grupo['nome'] as String?) ?? 'Grupo');
 
     return Scaffold(
       appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(nomeGrupo, overflow: TextOverflow.ellipsis),
-            Text(
-              widget.grupo['privado'] == true ? 'Grupo privado' : 'Grupo público',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: AppTheme.textMuted,
+        title: GestureDetector(
+          onTap: (isDm && dmPeerId != null)
+              ? () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => PublicProfilePage(
+                        userId: dmPeerId,
+                        initialName: dmPeerName,
+                      ),
+                    ),
+                  )
+              : null,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(nomeGrupo, overflow: TextOverflow.ellipsis),
+              Text(
+                isDm
+                    ? 'Conversa privada'
+                    : (widget.grupo['privado'] == true
+                        ? 'Grupo privado'
+                        : 'Grupo público'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: AppTheme.textMuted,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
         actions: [
-          IconButton(
-            tooltip: 'Membros do grupo',
-            icon: const Icon(Icons.group_outlined),
-            onPressed: _showMembersSheet,
-          ),
+          if (!isDm)
+            IconButton(
+              tooltip: 'Membros do grupo',
+              icon: const Icon(Icons.group_outlined),
+              onPressed: _showMembersSheet,
+            ),
         ],
       ),
       body: Column(

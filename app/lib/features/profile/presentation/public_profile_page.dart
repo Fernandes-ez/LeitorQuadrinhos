@@ -5,6 +5,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../shared/widgets/chapter_cover.dart';
 import '../../../shared/widgets/smart_cover.dart';
 import '../../catalog/presentation/saga_detail_page.dart';
+import '../../chat/presentation/chat_groups_page.dart';
 import '../../reader/presentation/reader_page.dart';
 
 /// Perfil público de um membro: seguir, recém-lidos, lista de gostei e recomendações.
@@ -202,7 +203,20 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
                               ],
                             ),
                           ),
-                          if (!_isOwn)
+                          if (!_isOwn) ...[
+                            IconButton.outlined(
+                              tooltip: 'Enviar mensagem privada',
+                              icon: const Icon(
+                                Icons.chat_bubble_outline_rounded,
+                                size: 20,
+                              ),
+                              onPressed: () => ChatGroupsPage.openDmWith(
+                                context,
+                                userId: widget.userId,
+                                userName: data.nome,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
                             data.isFollowing
                                 ? OutlinedButton(
                                     onPressed: _togglingFollow
@@ -216,6 +230,7 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
                                         : () => _toggleFollow(false),
                                     child: const Text('Seguir'),
                                   ),
+                          ],
                         ],
                       ),
                     ),
