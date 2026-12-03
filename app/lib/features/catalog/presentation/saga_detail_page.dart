@@ -567,7 +567,9 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
                 );
               }
 
+              String? lastGroup;
               return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: List.generate(capitulos.length, (idx) {
                   final cap = capitulos[idx];
                   final nextCap =
@@ -579,7 +581,17 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
                   final dlProgress = _downloadProgress[capId];
                   final isDownloaded = _downloadedIds.contains(capId);
 
-                  return Card(
+                  final rawTitle = (cap['titulo'] as String?) ?? 'Capítulo';
+                  final sepIdx = rawTitle.lastIndexOf(' • ');
+                  final groupName =
+                      sepIdx > 0 ? rawTitle.substring(0, sepIdx) : null;
+                  final displayTitle =
+                      sepIdx > 0 ? rawTitle.substring(sepIdx + 3) : rawTitle;
+                  final showGroupHeader =
+                      groupName != null && groupName != lastGroup;
+                  if (groupName != null) lastGroup = groupName;
+
+                  final card = Card(
                     margin: const EdgeInsets.only(bottom: 8),
                     child: ListTile(
                       contentPadding: const EdgeInsets.symmetric(
@@ -597,7 +609,7 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
                           ),
                         ),
                       ),
-                      title: Text((cap['titulo'] as String?) ?? 'Capítulo'),
+                      title: Text(displayTitle),
                       subtitle: Row(
                         children: [
                           if (sizeLabel.isNotEmpty) Text(sizeLabel),
@@ -662,6 +674,38 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
                         _loadDownloadedStatus(capitulos);
                       },
                     ),
+                  );
+                  if (!showGroupHeader) return card;
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: EdgeInsets.only(
+                          top: idx == 0 ? 4 : 14,
+                          bottom: 8,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.folder_outlined,
+                              size: 16,
+                              color: theme.colorScheme.primary,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                groupName,
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.bold,
+                                  color: theme.colorScheme.primary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      card,
+                    ],
                   );
                 }),
               );
