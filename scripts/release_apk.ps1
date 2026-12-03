@@ -9,6 +9,7 @@
 param(
   [string]$DriveDir = "G:\Meu Drive\Alexandria Comics",
   [string]$Notes = "",
+  [string]$Version = "",
   [switch]$Mandatory,
   [string]$DownloadUrl = ""
 )
@@ -24,13 +25,17 @@ $flutterBin = "C:\Users\enzod\OneDrive\Imagens\flutter\bin\flutter.bat"
 if (-not (Test-Path $pubspecPath)) { throw "pubspec.yaml não encontrado em $pubspecPath" }
 if (-not (Test-Path $envJsonPath)) { throw ".env.json não encontrado em $envJsonPath" }
 
-# 1. Ler e incrementar build_number no pubspec.yaml
+# 1. Ler e incrementar versão (patch) e build_number no pubspec.yaml
 $pubspec = Get-Content $pubspecPath -Raw
-if ($pubspec -notmatch "(?m)^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\+([0-9]+)") {
+if ($pubspec -notmatch "(?m)^version:\s*([0-9]+)\.([0-9]+)\.([0-9]+)\+([0-9]+)") {
   throw "Não foi possível localizar 'version: x.y.z+n' no pubspec.yaml"
 }
-$verName = $Matches[1]
-$oldBuild = [int]$Matches[2]
+$major = [int]$Matches[1]
+$minor = [int]$Matches[2]
+$patch = [int]$Matches[3]
+$oldBuild = [int]$Matches[4]
+
+$verName = if ($Version) { $Version } else { "$major.$minor.$($patch + 1)" }
 $newBuild = $oldBuild + 1
 $newVersionFull = "$verName+$newBuild"
 
