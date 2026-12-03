@@ -92,7 +92,8 @@ if ($targetUrl -and $serviceKey) {
     $headers["Authorization"] = "Bearer $serviceKey"
   }
 
-  Invoke-RestMethod -Method Post -Uri "$($envData.SUPABASE_URL)/rest/v1/app_versoes" -Headers $headers -Body $body
+  $utf8Body = [System.Text.Encoding]::UTF8.GetBytes($body)
+  Invoke-RestMethod -Method Post -Uri "$($envData.SUPABASE_URL)/rest/v1/app_versoes" -Headers $headers -Body $utf8Body -ContentType "application/json; charset=utf-8" -UserAgent "AlexandriaRelease/1.0"
   Write-Host "Versão $verName (build $newBuild) publicada em app_versoes!" -ForegroundColor Green
 } else {
   Write-Host "`nDica: para publicar o aviso no Supabase automaticamente também," -ForegroundColor Yellow
