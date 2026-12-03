@@ -54,8 +54,9 @@ try {
 $apkSource = Join-Path $appDir "build\app\outputs\flutter-apk\app-release.apk"
 if (-not (Test-Path $apkSource)) { throw "APK não encontrado em $apkSource" }
 
-# 3. Copiar para G:\Meu Drive\Alexandria Comics
+# 3. Limpar APKs antigos e copiar o novo para G:\Meu Drive\Alexandria Comics
 New-Item -ItemType Directory -Force -Path $DriveDir | Out-Null
+Get-ChildItem -Path $DriveDir -Filter "*.apk" -File -ErrorAction SilentlyContinue | Remove-Item -Force
 $versionedName = "AlexandriaComics-v$verName-b$newBuild.apk"
 $latestName = "AlexandriaComics-latest.apk"
 Copy-Item $apkSource (Join-Path $DriveDir $versionedName) -Force

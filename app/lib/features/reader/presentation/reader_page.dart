@@ -541,7 +541,9 @@ class _FocalZoomContainerState extends State<_FocalZoomContainer>
     with SingleTickerProviderStateMixin {
   final _transformController = TransformationController();
   late final AnimationController _animController;
-  Animation<Matrix4>? _animation;
+  late final CurvedAnimation _curvedAnim;
+  Matrix4 _startMatrix = Matrix4.identity();
+  Matrix4 _endMatrix = Matrix4.identity();
   TapDownDetails? _doubleTapDetails;
 
   @override
@@ -549,16 +551,31 @@ class _FocalZoomContainerState extends State<_FocalZoomContainer>
     super.initState();
     _animController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 300),
+      duration: const Duration(milliseconds: 380),
+    );
+    _curvedAnim = CurvedAnimation(
+      parent: _animController,
+      curve: const Cubic(0.22, 1.0, 0.36, 1.0),
     )..addListener(() {
-        if (_animation != null) {
-          _transformController.value = _animation!.value;
-        }
+        final t = _curvedAnim.value;
+        final s0 = _startMatrix.getMaxScaleOnAxis();
+        final s1 = _endMatrix.getMaxScaleOnAxis();
+        final scale = s0 + (s1 - s0) * t;
+
+        final t0 = _startMatrix.getTranslation();
+        final t1 = _endMatrix.getTranslation();
+        final dx = t0.x + (t1.x - t0.x) * t;
+        final dy = t0.y + (t1.y - t0.y) * t;
+
+        _transformController.value = Matrix4.identity()
+          ..translateByDouble(dx, dy, 0, 1)
+          ..scaleByDouble(scale, scale, scale, 1);
       });
   }
 
   @override
   void dispose() {
+    _curvedAnim.dispose();
     _animController.dispose();
     _transformController.dispose();
     super.dispose();
@@ -588,12 +605,8 @@ class _FocalZoomContainerState extends State<_FocalZoomContainer>
       zoomingIn = true;
     }
 
-    _animation = Matrix4Tween(
-      begin: _transformController.value,
-      end: target,
-    ).animate(
-      CurvedAnimation(parent: _animController, curve: Curves.easeOutQuart),
-    );
+    _startMatrix = Matrix4.copy(_transformController.value);
+    _endMatrix = target;
     _animController.forward(from: 0);
     widget.onZoomChanged(zoomingIn);
   }
