@@ -37,6 +37,7 @@ class _HomePageState extends State<HomePage> {
   int _tabIndex = 0;
 
   late Future<List<Map<String, dynamic>>> _editorasFuture;
+  late Future<List<Map<String, dynamic>>> _mangaSagasFuture;
   late Future<List<Map<String, dynamic>>> _recomendacoesFuture;
   late Future<List<Map<String, dynamic>>> _listasFuture;
   late Future<Map<String, dynamic>?> _continueReadingFuture;
@@ -54,6 +55,7 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     _editorasFuture = _loadEditoras();
+    _mangaSagasFuture = _loadMangaSagas();
     _recomendacoesFuture = _loadRecomendacoes();
     _listasFuture = _loadListasTematicas();
     _continueReadingFuture = _loadLastReading();
@@ -222,9 +224,24 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  Future<List<Map<String, dynamic>>> _loadMangaSagas() async {
+    final rows = await _client
+        .from('sagas')
+        .select(
+          '*, capitulos(drive_file_id), '
+          'personagens!inner(editora_id, editoras!inner(tipo))',
+        )
+        .eq('personagens.editoras.tipo', 'manga')
+        .order('titulo', ascending: true);
+    return (rows as List<dynamic>)
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+  }
+
   void _refresh() {
     setState(() {
       _editorasFuture = _loadEditoras();
+      _mangaSagasFuture = _loadMangaSagas();
       _recomendacoesFuture = _loadRecomendacoes();
       _listasFuture = _loadListasTematicas();
       _continueReadingFuture = _loadLastReading();
@@ -890,7 +907,102 @@ class _HomePageState extends State<HomePage> {
               ),
             ),
             const SizedBox(height: 12),
-            FutureBuilder<List<Map<String, dynamic>>>(
+            if (isManga)
+              FutureBuilder<List<Map<String, dynamic>>>(
+                future: _mangaSagasFuture,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState != ConnectionState.done) {
+                    return const Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Center(child: CircularProgressIndicator()),
+                    );
+                  }
+                  if (snapshot.hasError) {
+                    return Text('Erro: ${snapshot.error}');
+                  }
+                  final mangas = snapshot.data ?? const [];
+                  if (mangas.isEmpty) {
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 28),
+                      child: Text(
+                        widget.perfil.isAdmin
+                            ? 'Nenhum mangá encontrado. Marque a pasta no Painel Admin e execute "Escanear Google Drive".'
+                            : 'Nenhum mangá disponível ainda.',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: AppTheme.textMuted),
+                      ),
+                    );
+                  }
+                  return GridView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    gridDelegate:
+                        const SliverGridDelegateWithMaxCrossAxisExtent(
+                      maxCrossAxisExtent: 200,
+                      mainAxisSpacing: 12,
+                      crossAxisSpacing: 12,
+                      childAspectRatio: 0.72,
+                    ),
+                    itemCount: mangas.length,
+                    itemBuilder: (context, index) {
+                      final manga = mangas[index];
+                      return Card(
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => SagaDetailPage(saga: manga),
+                            ),
+                          ),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              SmartCover(
+                                imageDriveId: manga['capa_drive_id'] as String?,
+                                fallbackChapterFileId:
+                                    _firstSagaChapterFileId(manga),
+                                fit: BoxFit.cover,
+                                placeholderIcon: Icons.auto_stories_rounded,
+                              ),
+                              const DecoratedBox(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    stops: [0.45, 1.0],
+                                    colors: [
+                                      Colors.transparent,
+                                      Color(0xEA0A0B0E),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              Positioned(
+                                left: 12,
+                                right: 12,
+                                bottom: 12,
+                                child: Text(
+                                  (manga['titulo'] as String?) ?? 'Mangá',
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 14,
+                                    height: 1.2,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  );
+                },
+              )
+            else
+              FutureBuilder<List<Map<String, dynamic>>>(
               future: _editorasFuture,
               builder: (context, snapshot) {
                 if (snapshot.connectionState != ConnectionState.done) {

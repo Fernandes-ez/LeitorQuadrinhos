@@ -225,11 +225,115 @@ Deno.serve(async (req) => {
           },
           { onConflict: 'drive_folder_id' },
         )
-        .select('id')
+        .select('id, tipo')
         .single();
 
       if (edErr) throw edErr;
       counts.editoras++;
+
+      const isMangaRoot =
+        editoraRow.tipo === 'manga' || /mang[aá]/i.test(editoraFolder.name);
+
+      if (isMangaRoot && editoraRow.tipo !== 'manga') {
+        await adminClient
+          .from('editoras')
+          .update({ tipo: 'manga' })
+          .eq('id', editoraRow.id);
+      }
+
+      if (isMangaRoot) {
+        // Estrutura de Mangás: Mangás -> Nome do Mangá (saga) -> capítulos
+        const { data: mangaPersonagem, error: mpErr } = await adminClient
+          .from('personagens')
+          .upsert(
+            {
+              editora_id: editoraRow.id,
+              drive_folder_id: editoraFolder.id,
+              nome: editoraFolder.name,
+              icone_drive_id: logoId,
+            },
+            { onConflict: 'drive_folder_id' },
+          )
+          .select('id')
+          .single();
+
+        if (mpErr) throw mpErr;
+        counts.personagens++;
+
+        const mangaFolders = editoraItems.filter(
+          (i) => i.mimeType === FOLDER_MIME,
+        );
+
+        for (const mangaFolder of mangaFolders) {
+          const { items: mangaItems, comics: rawComics } =
+              await listComicFilesRecursive(accessToken, mangaFolder.id);
+          const capaId =
+            findImageId(mangaItems, 'capa.') ??
+            findImageId(mangaItems, 'icone.');
+
+          const { data: sagaRow, error: saErr } = await adminClient
+            .from('sagas')
+            .upsert(
+              {
+                personagem_id: mangaPersonagem.id,
+                drive_folder_id: mangaFolder.id,
+                titulo: mangaFolder.name,
+                capa_drive_id: capaId,
+                ordem_leitura: parseChapterNumber(mangaFolder.name, 1),
+              },
+              { onConflict: 'drive_folder_id' },
+            )
+            .select('id')
+            .single();
+
+          if (saErr) throw saErr;
+          counts.sagas++;
+
+          const cbzFiles = rawComics.sort((a, b) =>
+            a.relativePath.localeCompare(b.relativePath, undefined, {
+              numeric: true,
+            })
+          );
+
+          const hasSubfolders = cbzFiles.some((c) => c.subLabel.length > 0);
+          if (cbzFiles.length > 0) {
+            const capRows = cbzFiles.map((entry, idx) => {
+              const baseTitle = stripComicExtension(entry.item.name);
+              const titulo = entry.subLabel
+                ? `${entry.subLabel} • ${baseTitle}`
+                : baseTitle;
+              const numero = hasSubfolders
+                ? idx + 1
+                : parseChapterNumber(entry.item.name, idx + 1);
+              return {
+                saga_id: sagaRow.id,
+                drive_file_id: entry.item.id,
+                numero,
+                titulo,
+                tamanho_bytes: entry.item.size
+                  ? Number(entry.item.size)
+                  : null,
+              };
+            });
+
+            const { error: capErr } = await adminClient
+              .from('capitulos')
+              .upsert(capRows, { onConflict: 'drive_file_id' });
+
+            if (capErr) throw capErr;
+            counts.capitulos += capRows.length;
+          }
+        }
+
+        // Remove personagens antigos criados quando a pasta era tratada como HQ
+        await adminClient
+          .from('personagens')
+          .delete()
+          .eq('editora_id', editoraRow.id)
+          .neq('drive_folder_id', editoraFolder.id);
+
+        continue;
+      }
 
       // Nível 2: Personagens / Franquias
       const personagemFolders = editoraItems.filter(
