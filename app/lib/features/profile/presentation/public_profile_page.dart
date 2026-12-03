@@ -141,6 +141,16 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
     return (caps.first as Map)['drive_file_id'] as String?;
   }
 
+  Future<void> _openFollowSheet(String nome, int initialTab) async {
+    await showFollowListSheet(
+      context,
+      userId: widget.userId,
+      userName: nome,
+      initialTab: initialTab,
+    );
+    if (mounted) setState(() => _future = _load());
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -193,12 +203,47 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
                                   ),
                                 ),
                                 const SizedBox(height: 4),
-                                Text(
-                                  '${data.followersCount} seguidores • ${data.followingCount} seguindo',
-                                  style: const TextStyle(
-                                    fontSize: 12.5,
-                                    color: AppTheme.textMuted,
-                                  ),
+                                Wrap(
+                                  spacing: 10,
+                                  runSpacing: 4,
+                                  children: [
+                                    InkWell(
+                                      onTap: () => _openFollowSheet(data.nome, 0),
+                                      borderRadius: BorderRadius.circular(6),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 2,
+                                          horizontal: 2,
+                                        ),
+                                        child: Text(
+                                          '${data.followersCount} seguidores',
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: theme.colorScheme.primary,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    InkWell(
+                                      onTap: () => _openFollowSheet(data.nome, 1),
+                                      borderRadius: BorderRadius.circular(6),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 2,
+                                          horizontal: 2,
+                                        ),
+                                        child: Text(
+                                          '${data.followingCount} seguindo',
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: theme.colorScheme.primary,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ],
                             ),
@@ -441,4 +486,175 @@ class _PublicProfileData {
   final List<Map<String, dynamic>> recentReads;
   final List<Map<String, dynamic>> likedSagas;
   final List<Map<String, dynamic>> recommendedSagas;
+}
+
+/// Abre um bottom sheet com abas de Seguidores e Seguindo de [userId].
+Future<void> showFollowListSheet(
+  BuildContext context, {
+  required String userId,
+  required String userName,
+  int initialTab = 0,
+}) async {
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (ctx) => DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.65,
+      maxChildSize: 0.9,
+      builder: (_, scrollCtrl) => DefaultTabController(
+        length: 2,
+        initialIndex: initialTab.clamp(0, 1),
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+              child: Text(
+                userName,
+                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+              ),
+            ),
+            const TabBar(
+              tabs: [
+                Tab(text: 'Seguidores'),
+                Tab(text: 'Seguindo'),
+              ],
+            ),
+            Expanded(
+              child: TabBarView(
+                children: [
+                  _FollowListTab(
+                    userId: userId,
+                    showFollowers: true,
+                    scrollController: scrollCtrl,
+                  ),
+                  _FollowListTab(
+                    userId: userId,
+                    showFollowers: false,
+                    scrollController: scrollCtrl,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class _FollowListTab extends StatefulWidget {
+  const _FollowListTab({
+    required this.userId,
+    required this.showFollowers,
+    required this.scrollController,
+  });
+
+  final String userId;
+  final bool showFollowers;
+  final ScrollController scrollController;
+
+  @override
+  State<_FollowListTab> createState() => _FollowListTabState();
+}
+
+class _FollowListTabState extends State<_FollowListTab> {
+  final _client = Supabase.instance.client;
+  late Future<List<Map<String, dynamic>>> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = _load();
+  }
+
+  Future<List<Map<String, dynamic>>> _load() async {
+    final rows = widget.showFollowers
+        ? await _client
+            .from('seguidores')
+            .select('seguidor_id, perfis!seguidores_seguidor_id_fkey(id, nome)')
+            .eq('seguido_id', widget.userId)
+            .order('criado_em', ascending: false)
+        : await _client
+            .from('seguidores')
+            .select('seguido_id, perfis!seguidores_seguido_id_fkey(id, nome)')
+            .eq('seguidor_id', widget.userId)
+            .order('criado_em', ascending: false);
+
+    return (rows as List<dynamic>).map((raw) {
+      final m = raw as Map;
+      final perfil = m['perfis'] as Map?;
+      final id = (perfil?['id'] as String?) ??
+          (m[widget.showFollowers ? 'seguidor_id' : 'seguido_id'] as String);
+      final nome = (perfil?['nome'] as String?) ?? 'Membro';
+      return {'id': id, 'nome': nome};
+    }).toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final myId = _client.auth.currentUser?.id;
+
+    return FutureBuilder<List<Map<String, dynamic>>>(
+      future: _future,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final users = snapshot.data ?? const [];
+        if (users.isEmpty) {
+          return Center(
+            child: Text(
+              widget.showFollowers
+                  ? 'Nenhum seguidor ainda.'
+                  : 'Não está seguindo ninguém ainda.',
+              style: const TextStyle(color: AppTheme.textMuted),
+            ),
+          );
+        }
+        return ListView.builder(
+          controller: widget.scrollController,
+          itemCount: users.length,
+          itemBuilder: (_, i) {
+            final u = users[i];
+            final uid = u['id'] as String;
+            final nome = u['nome'] as String;
+            return ListTile(
+              leading: CircleAvatar(
+                child: Text(nome.isNotEmpty ? nome[0].toUpperCase() : 'M'),
+              ),
+              title: Text(nome),
+              trailing: uid != myId
+                  ? IconButton(
+                      tooltip: 'Enviar mensagem privada',
+                      icon: const Icon(Icons.chat_bubble_outline_rounded),
+                      onPressed: () {
+                        Navigator.of(context).pop();
+                        ChatGroupsPage.openDmWith(
+                          context,
+                          userId: uid,
+                          userName: nome,
+                        );
+                      },
+                    )
+                  : null,
+              onTap: () {
+                Navigator.of(context).pop();
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => PublicProfilePage(
+                      userId: uid,
+                      initialName: nome,
+                    ),
+                  ),
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+  }
 }

@@ -300,6 +300,44 @@ class _ProfilePageState extends State<ProfilePage> {
           },
         ),
         const SizedBox(height: 16),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () {
+                  final uid = _client.auth.currentUser?.id;
+                  if (uid == null) return;
+                  showFollowListSheet(
+                    context,
+                    userId: uid,
+                    userName: widget.perfil.nome,
+                    initialTab: 0,
+                  );
+                },
+                icon: const Icon(Icons.people_outline_rounded, size: 18),
+                label: const Text('Seguidores'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () {
+                  final uid = _client.auth.currentUser?.id;
+                  if (uid == null) return;
+                  showFollowListSheet(
+                    context,
+                    userId: uid,
+                    userName: widget.perfil.nome,
+                    initialTab: 1,
+                  );
+                },
+                icon: const Icon(Icons.person_search_outlined, size: 18),
+                label: const Text('Seguindo'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
         OutlinedButton.icon(
           onPressed: () {
             final uid = _client.auth.currentUser?.id;
