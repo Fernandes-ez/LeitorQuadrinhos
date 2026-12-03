@@ -59,6 +59,86 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
     } catch (_) {}
   }
 
+  Future<void> _showShareToGroupSheet() async {
+    final uid = _client.auth.currentUser?.id;
+    if (uid == null) return;
+
+    final rows = await _client
+        .from('chat_membros')
+        .select('grupo_id, chat_grupos(id, nome, privado)')
+        .eq('usuario_id', uid);
+    final groups = (rows as List<dynamic>)
+        .map((e) => (e as Map)['chat_grupos'] as Map?)
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    if (!mounted) return;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: groups.isEmpty
+            ? const Padding(
+                padding: EdgeInsets.all(24),
+                child: Text(
+                  'Você ainda não participa de nenhum grupo de chat.',
+                  textAlign: TextAlign.center,
+                ),
+              )
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                    child: Text(
+                      'Indicar "${_saga['titulo']}" em:',
+                      style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.bold,
+                          ),
+                    ),
+                  ),
+                  Flexible(
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: groups.length,
+                      itemBuilder: (_, i) {
+                        final g = groups[i];
+                        return ListTile(
+                          leading: Icon(
+                            g['privado'] == true
+                                ? Icons.lock_rounded
+                                : Icons.public_rounded,
+                          ),
+                          title: Text((g['nome'] as String?) ?? 'Grupo'),
+                          onTap: () async {
+                            Navigator.of(ctx).pop();
+                            await _client.from('chat_mensagens').insert({
+                              'grupo_id': g['id'],
+                              'usuario_id': uid,
+                              'saga_id': _sagaId,
+                            });
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    'Saga indicada em "${g['nome']}"!',
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+
   Future<void> _showEditMetadataDialog() async {
     final autorCtrl = TextEditingController(
       text: (_saga['autor'] as String?) ?? '',
@@ -343,6 +423,11 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
       appBar: AppBar(
         title: Text(titulo),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.send_rounded),
+            tooltip: 'Indicar no chat',
+            onPressed: _showShareToGroupSheet,
+          ),
           if (_isAdmin)
             IconButton(
               icon: const Icon(Icons.edit_outlined),

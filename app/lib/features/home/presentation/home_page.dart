@@ -11,6 +11,7 @@ import '../../auth/data/device_service.dart';
 import '../../catalog/presentation/favoritos_page.dart';
 import '../../catalog/presentation/personagens_page.dart';
 import '../../catalog/presentation/saga_detail_page.dart';
+import '../../chat/presentation/chat_groups_page.dart';
 import '../../notifications/presentation/notifications_page.dart';
 import '../../profile/presentation/profile_page.dart';
 import '../../reader/presentation/reader_page.dart';
@@ -46,6 +47,7 @@ class _HomePageState extends State<HomePage> {
   String? _selectedEditoraId;
   String? _selectedTag;
   int _unreadNotifications = 0;
+  int _unreadChatGroups = 0;
   DateTime? _previousNotifLastSeen;
 
   @override
@@ -57,9 +59,16 @@ class _HomePageState extends State<HomePage> {
     _continueReadingFuture = _loadLastReading();
     _tagsFuture = _loadTags();
     _loadUnreadNotifications();
+    _loadUnreadChat();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) UpdateService.checkForUpdate(context);
     });
+  }
+
+  Future<void> _loadUnreadChat() async {
+    final count = await ChatGroupsPage.fetchTotalUnread();
+    if (!mounted) return;
+    setState(() => _unreadChatGroups = count);
   }
 
   Future<void> _loadUnreadNotifications() async {
@@ -284,6 +293,26 @@ class _HomePageState extends State<HomePage> {
           ],
         ),
         actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: IconButton.outlined(
+              tooltip: 'Grupos de Chat',
+              style: IconButton.styleFrom(
+                side: const BorderSide(color: AppTheme.borderHairline),
+              ),
+              icon: Badge.count(
+                isLabelVisible: _unreadChatGroups > 0,
+                count: _unreadChatGroups,
+                child: const Icon(Icons.chat_bubble_outline_rounded, size: 20),
+              ),
+              onPressed: () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const ChatGroupsPage()),
+                );
+                _loadUnreadChat();
+              },
+            ),
+          ),
           if (widget.perfil.isAdmin)
             Padding(
               padding: const EdgeInsets.only(right: 8),
