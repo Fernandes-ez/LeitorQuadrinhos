@@ -38,9 +38,12 @@ class _HomePageState extends State<HomePage> {
   late Future<List<Map<String, dynamic>>> _recomendacoesFuture;
   late Future<List<Map<String, dynamic>>> _listasFuture;
   late Future<Map<String, dynamic>?> _continueReadingFuture;
+  late Future<List<String>> _tagsFuture;
   bool _hideContinueBanner = false;
   List<Map<String, dynamic>>? _searchResults;
   bool _searching = false;
+  String? _selectedEditoraId;
+  String? _selectedTag;
 
   @override
   void initState() {
@@ -49,6 +52,7 @@ class _HomePageState extends State<HomePage> {
     _recomendacoesFuture = _loadRecomendacoes();
     _listasFuture = _loadListasTematicas();
     _continueReadingFuture = _loadLastReading();
+    _tagsFuture = _loadTags();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) UpdateService.checkForUpdate(context);
     });
@@ -88,9 +92,33 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  Future<List<String>> _loadTags() async {
+    try {
+      final rows = await _client
+          .from('sagas')
+          .select('tags')
+          .not('tags', 'is', null);
+      final counts = <String, int>{};
+      for (final raw in rows as List<dynamic>) {
+        final tags = (raw as Map)['tags'] as List<dynamic>? ?? const [];
+        for (final t in tags) {
+          final tag = t.toString().trim();
+          if (tag.isNotEmpty) {
+            counts[tag] = (counts[tag] ?? 0) + 1;
+          }
+        }
+      }
+      final sorted = counts.entries.toList()
+        ..sort((a, b) => b.value.compareTo(a.value));
+      return sorted.take(12).map((e) => e.key).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
   Future<void> _runSearch(String query) async {
     final trimmed = query.trim();
-    if (trimmed.isEmpty) {
+    if (trimmed.isEmpty && _selectedEditoraId == null && _selectedTag == null) {
       setState(() {
         _searchResults = null;
         _searching = false;
@@ -100,12 +128,20 @@ class _HomePageState extends State<HomePage> {
 
     setState(() => _searching = true);
     try {
-      final rows = await _client
-          .from('sagas')
-          .select('*, capitulos(drive_file_id)')
-          .or('titulo.ilike.%$trimmed%,autor.ilike.%$trimmed%')
-          .order('titulo', ascending: true)
-          .limit(30);
+      final selectCols = _selectedEditoraId != null
+          ? '*, capitulos(drive_file_id), personagens!inner(editora_id)'
+          : '*, capitulos(drive_file_id)';
+      var q = _client.from('sagas').select(selectCols);
+      if (_selectedEditoraId != null) {
+        q = q.eq('personagens.editora_id', _selectedEditoraId!);
+      }
+      if (_selectedTag != null) {
+        q = q.contains('tags', [_selectedTag!]);
+      }
+      if (trimmed.isNotEmpty) {
+        q = q.or('titulo.ilike.%$trimmed%,autor.ilike.%$trimmed%');
+      }
+      final rows = await q.order('titulo', ascending: true).limit(30);
       if (!mounted) return;
       setState(() {
         _searchResults = (rows as List<dynamic>)
@@ -292,6 +328,61 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  Widget _buildSearchFilterBar(String tipo) {
+    return FutureBuilder<List<dynamic>>(
+      future: Future.wait([_editorasFuture, _tagsFuture]),
+      builder: (context, snapshot) {
+        final editoras = ((snapshot.data?[0] as List<Map<String, dynamic>>?) ??
+                const [])
+            .where((e) => ((e['tipo'] as String?) ?? 'hq') == tipo)
+            .toList();
+        final tags = (snapshot.data?[1] as List<String>?) ?? const [];
+        if (editoras.isEmpty && tags.isEmpty) {
+          return const SizedBox.shrink();
+        }
+        return SizedBox(
+          height: 36,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            children: [
+              for (final ed in editoras)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: FilterChip(
+                    label: Text((ed['nome'] as String?) ?? 'Editora'),
+                    selected: _selectedEditoraId == ed['id'],
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (selected) {
+                      setState(() {
+                        _selectedEditoraId =
+                            selected ? ed['id'] as String : null;
+                      });
+                      _runSearch(_searchController.text);
+                    },
+                  ),
+                ),
+              for (final tag in tags)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: FilterChip(
+                    label: Text('#$tag'),
+                    selected: _selectedTag == tag,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (selected) {
+                      setState(() {
+                        _selectedTag = selected ? tag : null;
+                      });
+                      _runSearch(_searchController.text);
+                    },
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildExploreTab(BuildContext context, {required String tipo}) {
     final theme = Theme.of(context);
     final isManga = tipo == 'manga';
@@ -306,20 +397,28 @@ class _HomePageState extends State<HomePage> {
             textInputAction: TextInputAction.search,
             onChanged: _runSearch,
             decoration: InputDecoration(
-              hintText: 'Buscar sagas por título ou autor...',
+              hintText: 'Buscar sagas por título, autor ou filtros...',
               prefixIcon: const Icon(Icons.search_rounded, size: 20),
-              suffixIcon: _searchController.text.isNotEmpty
+              suffixIcon: (_searchController.text.isNotEmpty ||
+                      _selectedEditoraId != null ||
+                      _selectedTag != null)
                   ? IconButton(
                       icon: const Icon(Icons.clear_rounded, size: 18),
                       onPressed: () {
                         _searchController.clear();
+                        setState(() {
+                          _selectedEditoraId = null;
+                          _selectedTag = null;
+                        });
                         _runSearch('');
                       },
                     )
                   : null,
             ),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 10),
+          _buildSearchFilterBar(tipo),
+          const SizedBox(height: 14),
           if (_searching)
             const Center(child: CircularProgressIndicator())
           else if (_searchResults != null) ...[

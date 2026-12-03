@@ -24,20 +24,139 @@ class SagaDetailPage extends StatefulWidget {
 class _SagaDetailPageState extends State<SagaDetailPage> {
   final _client = Supabase.instance.client;
   final _readerService = ComicReaderService();
+  late Map<String, dynamic> _saga;
   late Future<List<Map<String, dynamic>>> _capitulosFuture;
   Map<String, Map<String, dynamic>> _historico = {};
   final Map<String, double> _downloadProgress = {};
   final Set<String> _downloadedIds = {};
   int? _nota;
   bool _favorito = false;
+  bool _isAdmin = false;
 
-  String get _sagaId => widget.saga['id'] as String;
+  String get _sagaId => _saga['id'] as String;
 
   @override
   void initState() {
     super.initState();
+    _saga = Map<String, dynamic>.from(widget.saga);
     _capitulosFuture = _loadCapitulos();
     _loadAvaliacao();
+    _loadAdminStatus();
+  }
+
+  Future<void> _loadAdminStatus() async {
+    final userId = _client.auth.currentUser?.id;
+    if (userId == null) return;
+    try {
+      final row = await _client
+          .from('perfis')
+          .select('role')
+          .eq('id', userId)
+          .maybeSingle();
+      if (mounted && row?['role'] == 'admin') {
+        setState(() => _isAdmin = true);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _showEditMetadataDialog() async {
+    final autorCtrl = TextEditingController(
+      text: (_saga['autor'] as String?) ?? '',
+    );
+    final sinopseCtrl = TextEditingController(
+      text: (_saga['sinopse'] as String?) ?? '',
+    );
+    final tagsCtrl = TextEditingController(
+      text: ((_saga['tags'] as List<dynamic>?) ?? const []).join(', '),
+    );
+    var saving = false;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Editar metadados da saga'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: autorCtrl,
+                  decoration: const InputDecoration(labelText: 'Autor(es)'),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: sinopseCtrl,
+                  decoration: const InputDecoration(labelText: 'Sinopse'),
+                  maxLines: 4,
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: tagsCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Tags (separadas por vírgula)',
+                    hintText: 'acao, cyberpunk, batman',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      setDialogState(() => saving = true);
+                      final parsedTags = tagsCtrl.text
+                          .split(',')
+                          .map((t) => t.trim())
+                          .where((t) => t.isNotEmpty)
+                          .toList();
+                      try {
+                        await _client.from('sagas').update({
+                          'autor': autorCtrl.text.trim().isEmpty
+                              ? null
+                              : autorCtrl.text.trim(),
+                          'sinopse': sinopseCtrl.text.trim().isEmpty
+                              ? null
+                              : sinopseCtrl.text.trim(),
+                          'tags': parsedTags,
+                        }).eq('id', _sagaId);
+                        if (mounted) {
+                          setState(() {
+                            _saga['autor'] = autorCtrl.text.trim();
+                            _saga['sinopse'] = sinopseCtrl.text.trim();
+                            _saga['tags'] = parsedTags;
+                          });
+                        }
+                        if (ctx.mounted) Navigator.of(ctx).pop(true);
+                      } catch (e) {
+                        setDialogState(() => saving = false);
+                        if (ctx.mounted) {
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            SnackBar(content: Text('Erro ao salvar: $e')),
+                          );
+                        }
+                      }
+                    },
+              child: Text(saving ? 'Salvando...' : 'Salvar'),
+            ),
+          ],
+        ),
+      ),
+    );
+    autorCtrl.dispose();
+    sinopseCtrl.dispose();
+    tagsCtrl.dispose();
+    if (saved == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Metadados atualizados!')),
+      );
+    }
   }
 
   Future<List<Map<String, dynamic>>> _loadCapitulos() async {
@@ -213,15 +332,25 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final titulo = (widget.saga['titulo'] as String?) ?? 'Saga';
-    final autor = (widget.saga['autor'] as String?) ?? '';
-    final sinopse = (widget.saga['sinopse'] as String?) ?? '';
-    final tags = ((widget.saga['tags'] as List<dynamic>?) ?? const [])
+    final titulo = (_saga['titulo'] as String?) ?? 'Saga';
+    final autor = (_saga['autor'] as String?) ?? '';
+    final sinopse = (_saga['sinopse'] as String?) ?? '';
+    final tags = ((_saga['tags'] as List<dynamic>?) ?? const [])
         .map((e) => e.toString())
         .toList();
 
     return Scaffold(
-      appBar: AppBar(title: Text(titulo)),
+      appBar: AppBar(
+        title: Text(titulo),
+        actions: [
+          if (_isAdmin)
+            IconButton(
+              icon: const Icon(Icons.edit_outlined),
+              tooltip: 'Editar metadados',
+              onPressed: _showEditMetadataDialog,
+            ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [

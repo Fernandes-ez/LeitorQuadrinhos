@@ -5,6 +5,16 @@ import '../../auth/data/device_service.dart';
 import '../../reader/presentation/downloads_page.dart';
 import 'public_profile_page.dart';
 
+typedef _ProfileStats = ({
+  int lidos,
+  int emAndamento,
+  int amei,
+  int paginasLidas,
+  int streakDias,
+  String? topEditora,
+  String? topPersonagem,
+});
+
 /// Tela de perfil do membro: estatísticas de leitura e aparelhos conectados.
 class ProfilePage extends StatefulWidget {
   const ProfilePage({
@@ -20,9 +30,8 @@ class ProfilePage extends StatefulWidget {
 
 class _ProfilePageState extends State<ProfilePage> {
   final _client = Supabase.instance.client;
-  static final Map<String, ({int lidos, int emAndamento, int amei})>
-      _cachedStats = {};
-  late Future<({int lidos, int emAndamento, int amei})> _statsFuture;
+  static final Map<String, _ProfileStats> _cachedStats = {};
+  late Future<_ProfileStats> _statsFuture;
 
   @override
   void initState() {
@@ -30,14 +39,27 @@ class _ProfilePageState extends State<ProfilePage> {
     _statsFuture = _loadStats();
   }
 
-  Future<({int lidos, int emAndamento, int amei})> _loadStats() async {
+  Future<_ProfileStats> _loadStats() async {
     final userId = _client.auth.currentUser?.id;
-    if (userId == null) return (lidos: 0, emAndamento: 0, amei: 0);
+    if (userId == null) {
+      return (
+        lidos: 0,
+        emAndamento: 0,
+        amei: 0,
+        paginasLidas: 0,
+        streakDias: 0,
+        topEditora: null,
+        topPersonagem: null,
+      );
+    }
 
     final results = await Future.wait([
       _client
           .from('historico_leitura')
-          .select('concluido')
+          .select(
+            'pagina_atual, concluido, atualizado_em, '
+            'capitulos(sagas(personagens(nome, editoras(nome))))',
+          )
           .eq('usuario_id', userId),
       _client
           .from('avaliacoes')
@@ -48,18 +70,64 @@ class _ProfilePageState extends State<ProfilePage> {
 
     var lidos = 0;
     var emAndamento = 0;
-    for (final row in results[0] as List<dynamic>) {
-      if ((row as Map)['concluido'] == true) {
+    var paginasLidas = 0;
+    final diasAtivos = <DateTime>{};
+    final editoraCounts = <String, int>{};
+    final personagemCounts = <String, int>{};
+
+    for (final raw in results[0] as List<dynamic>) {
+      final row = raw as Map<String, dynamic>;
+      if (row['concluido'] == true) {
         lidos++;
       } else {
         emAndamento++;
       }
+      paginasLidas += (row['pagina_atual'] as num?)?.toInt() ?? 0;
+
+      final dt = DateTime.tryParse(row['atualizado_em'] as String? ?? '')
+          ?.toLocal();
+      if (dt != null) {
+        diasAtivos.add(DateTime(dt.year, dt.month, dt.day));
+      }
+
+      final cap = row['capitulos'] as Map<String, dynamic>?;
+      final saga = cap?['sagas'] as Map<String, dynamic>?;
+      final pers = saga?['personagens'] as Map<String, dynamic>?;
+      final persNome = pers?['nome'] as String?;
+      if (persNome != null && persNome.isNotEmpty) {
+        personagemCounts[persNome] = (personagemCounts[persNome] ?? 0) + 1;
+      }
+      final ed = pers?['editoras'] as Map<String, dynamic>?;
+      final edNome = ed?['nome'] as String?;
+      if (edNome != null && edNome.isNotEmpty) {
+        editoraCounts[edNome] = (editoraCounts[edNome] ?? 0) + 1;
+      }
+    }
+
+    final now = DateTime.now();
+    var cursor = DateTime(now.year, now.month, now.day);
+    if (!diasAtivos.contains(cursor)) {
+      cursor = DateTime(cursor.year, cursor.month, cursor.day - 1);
+    }
+    var streakDias = 0;
+    while (diasAtivos.contains(cursor)) {
+      streakDias++;
+      cursor = DateTime(cursor.year, cursor.month, cursor.day - 1);
+    }
+
+    String? topKey(Map<String, int> counts) {
+      if (counts.isEmpty) return null;
+      return counts.entries.reduce((a, b) => a.value >= b.value ? a : b).key;
     }
 
     final stats = (
       lidos: lidos,
       emAndamento: emAndamento,
       amei: (results[1] as List<dynamic>).length,
+      paginasLidas: paginasLidas,
+      streakDias: streakDias,
+      topEditora: topKey(editoraCounts),
+      topPersonagem: topKey(personagemCounts),
     );
     _cachedStats[userId] = stats;
     return stats;
@@ -121,7 +189,7 @@ class _ProfilePageState extends State<ProfilePage> {
           ),
         ),
         const SizedBox(height: 16),
-        FutureBuilder<({int lidos, int emAndamento, int amei})>(
+        FutureBuilder<_ProfileStats>(
           future: _statsFuture,
           builder: (context, snapshot) {
             final userId = _client.auth.currentUser?.id;
@@ -129,26 +197,102 @@ class _ProfilePageState extends State<ProfilePage> {
                 (userId != null ? _cachedStats[userId] : null);
             final loading = stats == null &&
                 snapshot.connectionState != ConnectionState.done;
-            return Row(
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(
-                  child: _StatCard(
-                    label: 'Lidos',
-                    value: loading ? '—' : '${stats?.lidos ?? 0}',
-                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _StatCard(
+                        label: 'Lidos',
+                        value: loading ? '—' : '${stats?.lidos ?? 0}',
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _StatCard(
+                        label: 'Lendo',
+                        value: loading ? '—' : '${stats?.emAndamento ?? 0}',
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _StatCard(
+                        label: '❤️ Amei',
+                        value: loading ? '—' : '${stats?.amei ?? 0}',
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _StatCard(
-                    label: 'Lendo',
-                    value: loading ? '—' : '${stats?.emAndamento ?? 0}',
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _StatCard(
-                    label: '❤️ Amei',
-                    value: loading ? '—' : '${stats?.amei ?? 0}',
+                const SizedBox(height: 12),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.auto_graph_rounded,
+                              size: 18,
+                              color: theme.colorScheme.primary,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Seu Resumo (Wrapped)',
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _WrappedMetric(
+                                icon: Icons.menu_book_rounded,
+                                label: 'Páginas lidas',
+                                value: loading
+                                    ? '—'
+                                    : '${stats?.paginasLidas ?? 0}',
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _WrappedMetric(
+                                icon: Icons.local_fire_department_rounded,
+                                label: 'Sequência atual',
+                                value: loading
+                                    ? '—'
+                                    : '${stats?.streakDias ?? 0} ${(stats?.streakDias ?? 0) == 1 ? 'dia' : 'dias'}',
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (!loading &&
+                            (stats?.topEditora != null ||
+                                stats?.topPersonagem != null)) ...[
+                          const Divider(height: 20),
+                          if (stats?.topEditora != null)
+                            _WrappedHighlightRow(
+                              icon: Icons.apartment_rounded,
+                              label: 'Editora favorita',
+                              value: stats!.topEditora!,
+                            ),
+                          if (stats?.topPersonagem != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: _WrappedHighlightRow(
+                                icon: Icons.star_rounded,
+                                label: 'Personagem mais lido',
+                                value: stats!.topPersonagem!,
+                              ),
+                            ),
+                        ],
+                      ],
+                    ),
                   ),
                 ),
               ],
@@ -235,6 +379,96 @@ class _StatCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _WrappedMetric extends StatelessWidget {
+  const _WrappedMetric({
+    required this.icon,
+    required this.label,
+    required this.value,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: theme.colorScheme.primary),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  value,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Text(
+                  label,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _WrappedHighlightRow extends StatelessWidget {
+  const _WrappedHighlightRow({
+    required this.icon,
+    required this.label,
+    required this.value,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      children: [
+        Icon(icon, size: 16, color: theme.colorScheme.primary),
+        const SizedBox(width: 8),
+        Text(
+          '$label: ',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+        Expanded(
+          child: Text(
+            value,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
     );
   }
 }
