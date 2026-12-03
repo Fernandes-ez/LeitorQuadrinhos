@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart';
 
@@ -43,10 +45,14 @@ class _ReaderPageState extends State<ReaderPage> {
   double _progress = 0;
   int _currentPage = 1; // 1-indexed
   int _totalPages = 0;
+  static const _modePrefsKey = 'reader_preferred_mode';
+  static ReaderMode? _cachedPreferredMode;
+
   bool _showControls = true;
   bool _isZoomed = false;
   bool _promptedCompletion = false;
-  ReaderMode? _modeOverride;
+  bool _isProgrammaticWebtoonJump = false;
+  ReaderMode? _modeOverride = _cachedPreferredMode;
   List<int> _bookmarks = const [];
 
   String get _capituloId => widget.capitulo['id'] as String;
@@ -58,7 +64,28 @@ class _ReaderPageState extends State<ReaderPage> {
     super.initState();
     _resolvedNextCapitulo = widget.nextCapitulo;
     _webtoonController.addListener(_onWebtoonScroll);
+    _loadPreferredMode();
     _load();
+  }
+
+  Future<void> _loadPreferredMode() async {
+    if (_cachedPreferredMode != null) return;
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_modePrefsKey);
+    if (raw == null) return;
+    final parsed = ReaderMode.values.where((m) => m.name == raw).firstOrNull;
+    if (parsed != null) {
+      _cachedPreferredMode = parsed;
+      if (mounted && _modeOverride == null) {
+        setState(() => _modeOverride = parsed);
+      }
+    }
+  }
+
+  Future<void> _savePreferredMode(ReaderMode mode) async {
+    _cachedPreferredMode = mode;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_modePrefsKey, mode.name);
   }
 
   @override
@@ -72,7 +99,12 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   void _onWebtoonScroll() {
-    if (!mounted || _totalPages <= 0 || !_webtoonController.hasClients) return;
+    if (!mounted ||
+        _totalPages <= 0 ||
+        !_webtoonController.hasClients ||
+        _isProgrammaticWebtoonJump) {
+      return;
+    }
     final pos = _webtoonController.position;
     if (pos.maxScrollExtent <= 0) return;
 
@@ -81,6 +113,11 @@ class _ReaderPageState extends State<ReaderPage> {
     final estimated = atBottom
         ? _totalPages
         : (1 + (ratio * (_totalPages - 1)).round()).clamp(1, _totalPages);
+
+    // Evita que a expansão de imagens recém-decodificadas faça a barra pular para trás/frente
+    final dir = pos.userScrollDirection;
+    if (dir == ScrollDirection.reverse && estimated < _currentPage) return;
+    if (dir == ScrollDirection.forward && estimated > _currentPage) return;
 
     if (estimated != _currentPage) {
       setState(() => _currentPage = estimated);
@@ -294,6 +331,16 @@ class _ReaderPageState extends State<ReaderPage> {
       _pageController?.jumpToPage(page - 1);
     } else if (mode == ReaderMode.doublePage) {
       _doublePageController?.jumpToPage((page - 1) ~/ 2);
+    } else if (mode == ReaderMode.webtoon) {
+      if (_webtoonController.hasClients && _totalPages > 1) {
+        final max = _webtoonController.position.maxScrollExtent;
+        final target = ((page - 1) / (_totalPages - 1)) * max;
+        _isProgrammaticWebtoonJump = true;
+        _webtoonController.jumpTo(target.clamp(0.0, max));
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _isProgrammaticWebtoonJump = false;
+        });
+      }
     }
     _persistProgress();
   }
@@ -338,7 +385,12 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   ReaderMode _effectiveMode(BuildContext context) {
-    if (_modeOverride != null) return _modeOverride!;
+    if (_modeOverride != null) {
+      if (_comic is PdfComic && _modeOverride == ReaderMode.doublePage) {
+        return ReaderMode.single;
+      }
+      return _modeOverride!;
+    }
     final size = MediaQuery.sizeOf(context);
     return size.width >= 840 && size.width > size.height
         ? ReaderMode.doublePage
@@ -448,10 +500,13 @@ class _ReaderPageState extends State<ReaderPage> {
                       ReaderMode.doublePage => Icons.menu_book_rounded,
                       ReaderMode.webtoon => Icons.view_day_rounded,
                     }),
-                    onSelected: (m) => setState(() {
-                      _modeOverride = m;
-                      _isZoomed = false;
-                    }),
+                    onSelected: (m) {
+                      setState(() {
+                        _modeOverride = m;
+                        _isZoomed = false;
+                      });
+                      _savePreferredMode(m);
+                    },
                     itemBuilder: (_) => [
                       const PopupMenuItem(
                         value: ReaderMode.single,
