@@ -29,7 +29,13 @@ class ReaderPage extends StatefulWidget {
 class _ReaderPageState extends State<ReaderPage> {
   final _service = ComicReaderService();
   final _pdfController = PdfViewerController();
+  final _webtoonController = ScrollController();
   PageController? _pageController;
+  PageController? _doublePageController;
+
+  Widget? _cachedPdfWidget;
+  ReaderMode? _cachedPdfMode;
+  bool _pdfInitialJumped = false;
 
   LoadedComic? _comic;
   String? _error;
@@ -56,6 +62,8 @@ class _ReaderPageState extends State<ReaderPage> {
   void dispose() {
     _persistProgress();
     _pageController?.dispose();
+    _doublePageController?.dispose();
+    _webtoonController.dispose();
     super.dispose();
   }
 
@@ -83,6 +91,8 @@ class _ReaderPageState extends State<ReaderPage> {
           book.getPageSync(initial - 1);
           book.prewarmAround(initial - 1);
           _pageController = PageController(initialPage: initial - 1);
+          _doublePageController =
+              PageController(initialPage: (initial - 1) ~/ 2);
           setState(() {
             _comic = comic;
             _currentPage = initial;
@@ -238,7 +248,7 @@ class _ReaderPageState extends State<ReaderPage> {
     } else if (mode == ReaderMode.single) {
       _pageController?.jumpToPage(page - 1);
     } else if (mode == ReaderMode.doublePage) {
-      _pageController?.jumpToPage((page - 1) ~/ 2);
+      _doublePageController?.jumpToPage((page - 1) ~/ 2);
     }
     _persistProgress();
   }
@@ -456,25 +466,41 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   Widget _buildPdfView(Uint8List bytes, String? localPath, ReaderMode mode) {
-    return pdf_builder.buildPlatformPdfViewer(
-      bytes: bytes,
-      localPath: localPath,
-      controller: _pdfController,
-      horizontalPaging: mode != ReaderMode.webtoon,
-      onTap: () => setState(() => _showControls = !_showControls),
-      onLoaded: (total) {
-        if (!mounted) return;
-        setState(() => _totalPages = total);
-        if (_currentPage > 1 && _currentPage <= total) {
-          _pdfController.jumpToPage(_currentPage);
-        }
-      },
-      onPageChanged: (newPage) {
-        if (!mounted) return;
-        setState(() => _currentPage = newPage);
-        _persistProgress();
-      },
+    if (_cachedPdfWidget != null && _cachedPdfMode == mode) {
+      return _cachedPdfWidget!;
+    }
+    _cachedPdfMode = mode;
+    _pdfInitialJumped = false;
+    _cachedPdfWidget = KeyedSubtree(
+      key: ValueKey('pdf_${_capituloId}_$mode'),
+      child: pdf_builder.buildPlatformPdfViewer(
+        bytes: bytes,
+        localPath: localPath,
+        controller: _pdfController,
+        horizontalPaging: mode != ReaderMode.webtoon,
+        onTap: () {
+          if (mounted) setState(() => _showControls = !_showControls);
+        },
+        onLoaded: (total) {
+          if (!mounted) return;
+          if (_totalPages != total) {
+            setState(() => _totalPages = total);
+          }
+          if (!_pdfInitialJumped) {
+            _pdfInitialJumped = true;
+            if (_currentPage > 1 && _currentPage <= total) {
+              _pdfController.jumpToPage(_currentPage);
+            }
+          }
+        },
+        onPageChanged: (newPage) {
+          if (!mounted || newPage == _currentPage) return;
+          setState(() => _currentPage = newPage);
+          _persistProgress();
+        },
+      ),
     );
+    return _cachedPdfWidget!;
   }
 
   Widget _buildCbzView(LazyCbzBook book, ReaderMode mode) {
@@ -482,12 +508,17 @@ class _ReaderPageState extends State<ReaderPage> {
       return GestureDetector(
         onTap: () => setState(() => _showControls = !_showControls),
         child: ListView.builder(
+          key: PageStorageKey('webtoon_$_capituloId'),
+          controller: _webtoonController,
+          cacheExtent: 1500,
           itemCount: book.pageCount,
           itemBuilder: (context, index) {
             return _LazyCbzImage(
+              key: ValueKey('cbz_${_capituloId}_webtoon_$index'),
               book: book,
               index: index,
               fit: BoxFit.fitWidth,
+              placeholderHeight: 520,
             );
           },
         ),
@@ -496,9 +527,9 @@ class _ReaderPageState extends State<ReaderPage> {
 
     if (mode == ReaderMode.doublePage) {
       final spreadCount = (book.pageCount / 2).ceil();
-      final controller = PageController(initialPage: (_currentPage - 1) ~/ 2);
       return PageView.builder(
-        controller: controller,
+        key: PageStorageKey('double_$_capituloId'),
+        controller: _doublePageController,
         physics: _isZoomed
             ? const NeverScrollableScrollPhysics()
             : const PageScrollPhysics(),
@@ -579,14 +610,17 @@ class _ReaderPageState extends State<ReaderPage> {
 
 class _LazyCbzImage extends StatefulWidget {
   const _LazyCbzImage({
+    super.key,
     required this.book,
     required this.index,
     required this.fit,
+    this.placeholderHeight,
   });
 
   final LazyCbzBook book;
   final int index;
   final BoxFit fit;
+  final double? placeholderHeight;
 
   @override
   State<_LazyCbzImage> createState() => _LazyCbzImageState();
@@ -626,11 +660,14 @@ class _LazyCbzImageState extends State<_LazyCbzImage> {
       builder: (context, snapshot) {
         final bytes = snapshot.data;
         if (bytes == null) {
-          return const Center(
-            child: SizedBox(
-              width: 24,
-              height: 24,
-              child: CircularProgressIndicator(strokeWidth: 2),
+          return SizedBox(
+            height: widget.placeholderHeight,
+            child: const Center(
+              child: SizedBox(
+                width: 24,
+                height: 24,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
             ),
           );
         }
