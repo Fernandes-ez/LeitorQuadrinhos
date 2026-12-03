@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../auth/data/device_service.dart';
 import '../../reader/presentation/downloads_page.dart';
+import 'public_profile_page.dart';
 
 /// Tela de perfil do membro: estatísticas de leitura e aparelhos conectados.
 class ProfilePage extends StatefulWidget {
@@ -153,6 +154,23 @@ class _ProfilePageState extends State<ProfilePage> {
               ],
             );
           },
+        ),
+        const SizedBox(height: 16),
+        OutlinedButton.icon(
+          onPressed: () {
+            final uid = _client.auth.currentUser?.id;
+            if (uid == null) return;
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => PublicProfilePage(
+                  userId: uid,
+                  initialName: widget.perfil.nome,
+                ),
+              ),
+            );
+          },
+          icon: const Icon(Icons.public_rounded),
+          label: const Text('Ver meu perfil público'),
         ),
         const SizedBox(height: 20),
         Text(
