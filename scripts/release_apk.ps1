@@ -58,13 +58,10 @@ if (-not (Test-Path $apkSource)) { throw "APK não encontrado em $apkSource" }
 New-Item -ItemType Directory -Force -Path $DriveDir | Out-Null
 Get-ChildItem -Path $DriveDir -Filter "*.apk" -File -ErrorAction SilentlyContinue | Remove-Item -Force
 $versionedName = "AlexandriaComics-v$verName-b$newBuild.apk"
-$latestName = "AlexandriaComics-latest.apk"
 Copy-Item $apkSource (Join-Path $DriveDir $versionedName) -Force
-Copy-Item $apkSource (Join-Path $DriveDir $latestName) -Force
 
 Write-Host "`nAPK copiado para o Google Drive:" -ForegroundColor Green
 Write-Host "  - $(Join-Path $DriveDir $versionedName)"
-Write-Host "  - $(Join-Path $DriveDir $latestName)"
 
 # 4. Publicar automaticamente em app_versoes se scripts/.release.json existir
 $releaseJsonPath = Join-Path $PSScriptRoot ".release.json"
