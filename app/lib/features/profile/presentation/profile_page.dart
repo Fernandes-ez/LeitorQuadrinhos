@@ -19,6 +19,8 @@ class ProfilePage extends StatefulWidget {
 
 class _ProfilePageState extends State<ProfilePage> {
   final _client = Supabase.instance.client;
+  static final Map<String, ({int lidos, int emAndamento, int amei})>
+      _cachedStats = {};
   late Future<({int lidos, int emAndamento, int amei})> _statsFuture;
 
   @override
@@ -31,19 +33,21 @@ class _ProfilePageState extends State<ProfilePage> {
     final userId = _client.auth.currentUser?.id;
     if (userId == null) return (lidos: 0, emAndamento: 0, amei: 0);
 
-    final hist = await _client
-        .from('historico_leitura')
-        .select('concluido')
-        .eq('usuario_id', userId);
-    final avs = await _client
-        .from('avaliacoes')
-        .select('nota')
-        .eq('usuario_id', userId)
-        .eq('nota', 2);
+    final results = await Future.wait([
+      _client
+          .from('historico_leitura')
+          .select('concluido')
+          .eq('usuario_id', userId),
+      _client
+          .from('avaliacoes')
+          .select('nota')
+          .eq('usuario_id', userId)
+          .eq('nota', 2),
+    ]);
 
     var lidos = 0;
     var emAndamento = 0;
-    for (final row in hist as List<dynamic>) {
+    for (final row in results[0] as List<dynamic>) {
       if ((row as Map)['concluido'] == true) {
         lidos++;
       } else {
@@ -51,11 +55,13 @@ class _ProfilePageState extends State<ProfilePage> {
       }
     }
 
-    return (
+    final stats = (
       lidos: lidos,
       emAndamento: emAndamento,
-      amei: (avs as List<dynamic>).length,
+      amei: (results[1] as List<dynamic>).length,
     );
+    _cachedStats[userId] = stats;
+    return stats;
   }
 
   @override
@@ -117,22 +123,32 @@ class _ProfilePageState extends State<ProfilePage> {
         FutureBuilder<({int lidos, int emAndamento, int amei})>(
           future: _statsFuture,
           builder: (context, snapshot) {
-            final stats = snapshot.data ?? (lidos: 0, emAndamento: 0, amei: 0);
+            final userId = _client.auth.currentUser?.id;
+            final stats = snapshot.data ??
+                (userId != null ? _cachedStats[userId] : null);
+            final loading = stats == null &&
+                snapshot.connectionState != ConnectionState.done;
             return Row(
               children: [
                 Expanded(
-                  child: _StatCard(label: 'Lidos', value: '${stats.lidos}'),
+                  child: _StatCard(
+                    label: 'Lidos',
+                    value: loading ? '—' : '${stats?.lidos ?? 0}',
+                  ),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: _StatCard(
                     label: 'Lendo',
-                    value: '${stats.emAndamento}',
+                    value: loading ? '—' : '${stats?.emAndamento ?? 0}',
                   ),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: _StatCard(label: '❤️ Amei', value: '${stats.amei}'),
+                  child: _StatCard(
+                    label: '❤️ Amei',
+                    value: loading ? '—' : '${stats?.amei ?? 0}',
+                  ),
                 ),
               ],
             );

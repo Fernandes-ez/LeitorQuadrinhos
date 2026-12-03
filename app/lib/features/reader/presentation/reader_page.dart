@@ -1,9 +1,11 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart';
 
 import '../data/comic_reader_service.dart';
+import 'chapter_comments_sheet.dart';
 import 'pdf_viewer_builder_stub.dart'
     if (dart.library.io) 'pdf_viewer_builder_io.dart' as pdf_builder;
 
@@ -36,6 +38,7 @@ class _ReaderPageState extends State<ReaderPage> {
   int _totalPages = 0;
   bool _showControls = true;
   bool _isZoomed = false;
+  bool _promptedCompletion = false;
   ReaderMode? _modeOverride;
   List<int> _bookmarks = const [];
 
@@ -112,6 +115,113 @@ class _ReaderPageState extends State<ReaderPage> {
       capituloId: _capituloId,
       paginaAtual: _currentPage,
       totalPaginas: _totalPages,
+    );
+    if (_totalPages > 1 &&
+        _currentPage >= _totalPages &&
+        !_promptedCompletion &&
+        mounted) {
+      _promptedCompletion = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _showCompletionPrompt();
+      });
+    }
+  }
+
+  Future<void> _saveSagaReaction(int nota) async {
+    final userId = Supabase.instance.client.auth.currentUser?.id;
+    final sagaId = widget.capitulo['saga_id'] as String?;
+    if (userId == null || sagaId == null) return;
+    await Supabase.instance.client.from('avaliacoes').upsert({
+      'usuario_id': userId,
+      'saga_id': sagaId,
+      'nota': nota,
+      'atualizado_em': DateTime.now().toUtc().toIso8601String(),
+    });
+  }
+
+  Future<void> _showCompletionPrompt() async {
+    final next = widget.nextCapitulo;
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Capítulo concluído!',
+                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+              ),
+              const SizedBox(height: 4),
+              const Text('O que está achando desta saga?'),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  ActionChip(
+                    label: const Text('❤️ Amei'),
+                    onPressed: () async {
+                      await _saveSagaReaction(2);
+                      if (ctx.mounted) Navigator.of(ctx).pop();
+                    },
+                  ),
+                  ActionChip(
+                    label: const Text('👍 Curti'),
+                    onPressed: () async {
+                      await _saveSagaReaction(1);
+                      if (ctx.mounted) Navigator.of(ctx).pop();
+                    },
+                  ),
+                  ActionChip(
+                    label: const Text('👎 Não curti'),
+                    onPressed: () async {
+                      await _saveSagaReaction(-1);
+                      if (ctx.mounted) Navigator.of(ctx).pop();
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.of(ctx).pop();
+                      showChapterCommentsSheet(
+                        context,
+                        capituloId: _capituloId,
+                        capituloTitulo: _titulo,
+                      );
+                    },
+                    icon: const Icon(Icons.forum_outlined, size: 18),
+                    label: const Text('Comentários'),
+                  ),
+                  const Spacer(),
+                  if (next != null)
+                    FilledButton.icon(
+                      onPressed: () {
+                        Navigator.of(ctx).pop();
+                        Navigator.of(context).pushReplacement(
+                          MaterialPageRoute(
+                            builder: (_) => ReaderPage(capitulo: next),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+                      label: const Text('Próximo capítulo'),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -252,6 +362,15 @@ class _ReaderPageState extends State<ReaderPage> {
                 backgroundColor: Colors.black.withValues(alpha: 0.75),
                 title: Text(_titulo, overflow: TextOverflow.ellipsis),
                 actions: [
+                  IconButton(
+                    tooltip: 'Comentários',
+                    icon: const Icon(Icons.forum_outlined),
+                    onPressed: () => showChapterCommentsSheet(
+                      context,
+                      capituloId: _capituloId,
+                      capituloTitulo: _titulo,
+                    ),
+                  ),
                   IconButton(
                     tooltip: 'Marcar página',
                     icon: Icon(

@@ -36,6 +36,7 @@ class _HomePageState extends State<HomePage> {
 
   late Future<List<Map<String, dynamic>>> _editorasFuture;
   late Future<List<Map<String, dynamic>>> _recomendacoesFuture;
+  late Future<List<Map<String, dynamic>>> _listasFuture;
   late Future<Map<String, dynamic>?> _continueReadingFuture;
   bool _hideContinueBanner = false;
   List<Map<String, dynamic>>? _searchResults;
@@ -46,6 +47,7 @@ class _HomePageState extends State<HomePage> {
     super.initState();
     _editorasFuture = _loadEditoras();
     _recomendacoesFuture = _loadRecomendacoes();
+    _listasFuture = _loadListasTematicas();
     _continueReadingFuture = _loadLastReading();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) UpdateService.checkForUpdate(context);
@@ -146,10 +148,26 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  Future<List<Map<String, dynamic>>> _loadListasTematicas() async {
+    try {
+      final rows = await _client
+          .from('listas_tematicas')
+          .select('*, listas_sagas(sagas(*, capitulos(drive_file_id)))')
+          .order('ordem', ascending: true)
+          .order('criado_em', ascending: false);
+      return (rows as List<dynamic>)
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
   void _refresh() {
     setState(() {
       _editorasFuture = _loadEditoras();
       _recomendacoesFuture = _loadRecomendacoes();
+      _listasFuture = _loadListasTematicas();
       _continueReadingFuture = _loadLastReading();
       _hideContinueBanner = false;
     });
@@ -584,6 +602,122 @@ class _HomePageState extends State<HomePage> {
                 );
               },
             ),
+            if (!isManga)
+              FutureBuilder<List<Map<String, dynamic>>>(
+                future: _listasFuture,
+                builder: (context, snapshot) {
+                  final listas = snapshot.data ?? const [];
+                  if (listas.isEmpty) return const SizedBox.shrink();
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: listas.map((lista) {
+                      final links =
+                          (lista['listas_sagas'] as List<dynamic>?) ?? const [];
+                      final sagas = links
+                          .map((l) => (l as Map)['sagas'])
+                          .whereType<Map>()
+                          .map((s) => Map<String, dynamic>.from(s))
+                          .toList();
+                      if (sagas.isEmpty) return const SizedBox.shrink();
+                      final desc = (lista['descricao'] as String?) ?? '';
+
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 24),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              (lista['titulo'] as String?) ?? 'Lista',
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.2,
+                              ),
+                            ),
+                            if (desc.isNotEmpty) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                desc,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: AppTheme.textMuted,
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 12),
+                            SizedBox(
+                              height: 200,
+                              child: ListView.separated(
+                                scrollDirection: Axis.horizontal,
+                                itemCount: sagas.length,
+                                separatorBuilder: (_, _) =>
+                                    const SizedBox(width: 12),
+                                itemBuilder: (context, idx) {
+                                  final saga = sagas[idx];
+                                  return SizedBox(
+                                    width: 132,
+                                    child: Card(
+                                      clipBehavior: Clip.antiAlias,
+                                      child: InkWell(
+                                        onTap: () => Navigator.of(context).push(
+                                          MaterialPageRoute(
+                                            builder: (_) =>
+                                                SagaDetailPage(saga: saga),
+                                          ),
+                                        ),
+                                        child: Stack(
+                                          fit: StackFit.expand,
+                                          children: [
+                                            SmartCover(
+                                              imageDriveId: saga['capa_drive_id']
+                                                  as String?,
+                                              fallbackChapterFileId:
+                                                  _firstSagaChapterFileId(saga),
+                                            ),
+                                            const DecoratedBox(
+                                              decoration: BoxDecoration(
+                                                gradient: LinearGradient(
+                                                  begin: Alignment.topCenter,
+                                                  end: Alignment.bottomCenter,
+                                                  stops: [0.45, 1.0],
+                                                  colors: [
+                                                    Colors.transparent,
+                                                    Color(0xE60A0B0E),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                            Positioned(
+                                              left: 10,
+                                              right: 10,
+                                              bottom: 10,
+                                              child: Text(
+                                                (saga['titulo'] as String?) ??
+                                                    'Saga',
+                                                maxLines: 2,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w700,
+                                                  height: 1.2,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                  );
+                },
+              ),
             Text(
               isManga ? 'Mangás' : 'Editoras de HQs',
               style: theme.textTheme.titleMedium?.copyWith(

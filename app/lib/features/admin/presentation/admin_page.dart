@@ -372,6 +372,138 @@ class _AdminPageState extends State<AdminPage> {
     );
   }
 
+  Future<void> _showCreateListDialog() async {
+    final formKey = GlobalKey<FormState>();
+    final tituloCtrl = TextEditingController();
+    final descCtrl = TextEditingController();
+    final sagasRows = await _client
+        .from('sagas')
+        .select('id, titulo')
+        .order('titulo', ascending: true);
+    final sagas = (sagasRows as List<dynamic>)
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+    final selectedIds = <String>{};
+    var submitting = false;
+
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Nova Lista Temática'),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(
+              maxWidth: 420,
+              minWidth: 280,
+              maxHeight: 420,
+            ),
+            child: Form(
+              key: formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    controller: tituloCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Título (ex: Melhores do Batman)',
+                    ),
+                    validator: (v) =>
+                        (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
+                  ),
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    controller: descCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Descrição (opcional)',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'Selecione as sagas:',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Expanded(
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: sagas.length,
+                      itemBuilder: (_, i) {
+                        final s = sagas[i];
+                        final id = s['id'] as String;
+                        return CheckboxListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text((s['titulo'] as String?) ?? 'Saga'),
+                          value: selectedIds.contains(id),
+                          onChanged: (checked) {
+                            setDialogState(() {
+                              if (checked == true) {
+                                selectedIds.add(id);
+                              } else {
+                                selectedIds.remove(id);
+                              }
+                            });
+                          },
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: submitting ? null : () => Navigator.of(ctx).pop(),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: submitting
+                  ? null
+                  : () async {
+                      if (!(formKey.currentState?.validate() ?? false)) return;
+                      setDialogState(() => submitting = true);
+                      final lista = await _client
+                          .from('listas_tematicas')
+                          .insert({
+                            'titulo': tituloCtrl.text.trim(),
+                            'descricao': descCtrl.text.trim(),
+                          })
+                          .select('id')
+                          .single();
+                      if (selectedIds.isNotEmpty) {
+                        await _client.from('listas_sagas').insert(
+                              selectedIds
+                                  .map((sagaId) => {
+                                        'lista_id': lista['id'],
+                                        'saga_id': sagaId,
+                                      })
+                                  .toList(),
+                            );
+                      }
+                      if (ctx.mounted) Navigator.of(ctx).pop();
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              'Lista "${tituloCtrl.text.trim()}" criada!',
+                            ),
+                          ),
+                        );
+                      }
+                    },
+              child: const Text('Salvar'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _resetDevices(PerfilUsuario perfil) async {
     await _client
         .from('perfis')
@@ -455,6 +587,23 @@ class _AdminPageState extends State<AdminPage> {
               trailing: FilledButton.tonal(
                 onPressed: _showPublishVersionDialog,
                 child: const Text('Publicar'),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.playlist_add_rounded),
+              title: const Text(
+                'Listas Temáticas (Curadoria)',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              subtitle: const Text(
+                'Criar carrosséis de sagas recomendadas na Home.',
+              ),
+              trailing: FilledButton.tonal(
+                onPressed: _showCreateListDialog,
+                child: const Text('Criar'),
               ),
             ),
           ),

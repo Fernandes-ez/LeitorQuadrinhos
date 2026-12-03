@@ -5,6 +5,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../shared/widgets/chapter_cover.dart';
 import '../../../shared/widgets/smart_cover.dart';
 import '../../reader/data/comic_reader_service.dart';
+import '../../reader/presentation/chapter_comments_sheet.dart';
 import '../../reader/presentation/reader_page.dart';
 
 /// Detalhes da saga: sinopse, reações/favorito e lista de capítulos com marcador de leitura.
@@ -391,8 +392,21 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
                           _buildProgressBadge(theme, prog),
                         ],
                       ),
-                      trailing: dlProgress != null
-                          ? SizedBox(
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: 'Comentários',
+                            icon: const Icon(Icons.forum_outlined, size: 20),
+                            onPressed: () => showChapterCommentsSheet(
+                              context,
+                              capituloId: capId,
+                              capituloTitulo:
+                                  (cap['titulo'] as String?) ?? 'Capítulo',
+                            ),
+                          ),
+                          if (dlProgress != null)
+                            SizedBox(
                               width: 24,
                               height: 24,
                               child: CircularProgressIndicator(
@@ -400,7 +414,8 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
                                 strokeWidth: 2.5,
                               ),
                             )
-                          : IconButton(
+                          else
+                            IconButton(
                               tooltip: isDownloaded
                                   ? 'Disponível offline'
                                   : 'Baixar offline',
@@ -416,6 +431,8 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
                                   ? null
                                   : () => _downloadChapter(cap),
                             ),
+                        ],
+                      ),
                       onTap: () async {
                         await Navigator.of(context).push(
                           MaterialPageRoute(

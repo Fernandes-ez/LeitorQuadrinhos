@@ -101,22 +101,41 @@ function stripComicExtension(filename: string): string {
   return filename.replace(/\.(cbz|cbr|pdf|zip)$/i, '');
 }
 
+interface ComicWithPath {
+  item: DriveItem;
+  relativePath: string;
+  subLabel: string;
+}
+
 async function listComicFilesRecursive(
   accessToken: string,
   folderId: string,
   depth = 0,
-): Promise<{ items: DriveItem[]; comics: DriveItem[] }> {
+  prefix = '',
+): Promise<{ items: DriveItem[]; comics: ComicWithPath[] }> {
   const items = await listFolderChildren(accessToken, folderId);
-  const comics = items.filter(isComicFile);
+  const comics: ComicWithPath[] = items
+    .filter(isComicFile)
+    .map((item) => ({
+      item,
+      relativePath: prefix ? `${prefix}/${item.name}` : item.name,
+      subLabel: prefix,
+    }));
 
-  // Suporta subpastas dentro da saga (ex: Volumes) até 2 níveis extras
-  if (depth < 2) {
-    const subfolders = items.filter((i) => i.mimeType === FOLDER_MIME);
+  // Suporta até 3 níveis extras dentro da saga (ex: Volumes / Edições / Arcos)
+  if (depth < 3) {
+    const subfolders = items
+      .filter((i) => i.mimeType === FOLDER_MIME)
+      .sort((a, b) =>
+        a.name.localeCompare(b.name, undefined, { numeric: true })
+      );
     for (const sub of subfolders) {
+      const nextPrefix = prefix ? `${prefix} • ${sub.name}` : sub.name;
       const nested = await listComicFilesRecursive(
         accessToken,
         sub.id,
         depth + 1,
+        nextPrefix,
       );
       comics.push(...nested.comics);
     }
@@ -275,6 +294,7 @@ Deno.serve(async (req) => {
               await listComicFilesRecursive(accessToken, sagaFolder.id);
           const capaId = findImageId(sagaItems, 'capa.');
 
+          const ordemLeitura = parseChapterNumber(sagaFolder.name, 1);
           const { data: sagaRow, error: saErr } = await adminClient
             .from('sagas')
             .upsert(
@@ -283,6 +303,7 @@ Deno.serve(async (req) => {
                 drive_folder_id: sagaFolder.id,
                 titulo: sagaFolder.name,
                 capa_drive_id: capaId,
+                ordem_leitura: ordemLeitura,
               },
               { onConflict: 'drive_folder_id' },
             )
@@ -292,19 +313,33 @@ Deno.serve(async (req) => {
           if (saErr) throw saErr;
           counts.sagas++;
 
-          // Capítulos (.cbz, .cbr, .pdf, .zip) em lote
+          // Capítulos (.cbz, .cbr, .pdf, .zip) em lote ordenados por caminho relativo
           const cbzFiles = rawComics.sort((a, b) =>
-            a.name.localeCompare(b.name, undefined, { numeric: true })
+            a.relativePath.localeCompare(b.relativePath, undefined, {
+              numeric: true,
+            })
           );
 
+          const hasSubfolders = cbzFiles.some((c) => c.subLabel.length > 0);
           if (cbzFiles.length > 0) {
-            const capRows = cbzFiles.map((cbz, idx) => ({
-              saga_id: sagaRow.id,
-              drive_file_id: cbz.id,
-              numero: parseChapterNumber(cbz.name, idx + 1),
-              titulo: stripComicExtension(cbz.name),
-              tamanho_bytes: cbz.size ? Number(cbz.size) : null,
-            }));
+            const capRows = cbzFiles.map((entry, idx) => {
+              const baseTitle = stripComicExtension(entry.item.name);
+              const titulo = entry.subLabel
+                ? `${entry.subLabel} • ${baseTitle}`
+                : baseTitle;
+              const numero = hasSubfolders
+                ? idx + 1
+                : parseChapterNumber(entry.item.name, idx + 1);
+              return {
+                saga_id: sagaRow.id,
+                drive_file_id: entry.item.id,
+                numero,
+                titulo,
+                tamanho_bytes: entry.item.size
+                  ? Number(entry.item.size)
+                  : null,
+              };
+            });
 
             const { error: capErr } = await adminClient
               .from('capitulos')
