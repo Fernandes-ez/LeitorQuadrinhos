@@ -113,13 +113,20 @@ class ComicReaderService {
       : _client = client ?? Supabase.instance.client;
 
   final SupabaseClient _client;
-  static final Dio _dio = Dio();
+  static final Dio _dio = Dio(
+    BaseOptions(
+      connectTimeout: const Duration(seconds: 25),
+      receiveTimeout: const Duration(minutes: 4),
+    ),
+  );
   static final Map<String, Uint8List> _memoryCache = {};
+  static final Map<String, Future<Uint8List>> _inFlight = {};
   static final Set<String> _prefetching = {};
 
   Future<Uint8List> downloadAndCacheBytes({
     required String capituloId,
     required String driveFileId,
+    int? expectedBytes,
     void Function(double progress)? onProgress,
   }) async {
     final mem = _memoryCache[capituloId];
@@ -135,6 +142,14 @@ class ComicReaderService {
       return disk;
     }
 
+    final ongoing = _inFlight[capituloId];
+    if (ongoing != null) {
+      onProgress?.call(-1);
+      final bytes = await ongoing;
+      onProgress?.call(1.0);
+      return bytes;
+    }
+
     final token = _client.auth.currentSession?.accessToken;
     if (token == null || !AppConfig.hasSupabaseConfig) {
       throw Exception('Sessão inválida. Faça login novamente.');
@@ -143,43 +158,72 @@ class ComicReaderService {
     final url =
         '${AppConfig.supabaseUrl}/functions/v1/drive-file?fileId=${Uri.encodeComponent(driveFileId)}';
 
-    final response = await _dio.get<List<int>>(
-      url,
-      options: Options(
-        responseType: ResponseType.bytes,
-        headers: {
-          'Authorization': 'Bearer $token',
-          'apikey': AppConfig.supabaseAnonKey,
-        },
-      ),
-      onReceiveProgress: (received, total) {
-        if (total > 0) {
-          onProgress?.call((received / total).clamp(0.0, 1.0));
-        }
-      },
-    );
+    final future = () async {
+      try {
+        final response = await _dio.get<List<int>>(
+          url,
+          options: Options(
+            responseType: ResponseType.bytes,
+            headers: {
+              'Authorization': 'Bearer $token',
+              'apikey': AppConfig.supabaseAnonKey,
+            },
+          ),
+          onReceiveProgress: (received, total) {
+            final effectiveTotal =
+                total > 0 ? total : (expectedBytes ?? 0);
+            if (effectiveTotal > 0) {
+              onProgress?.call((received / effectiveTotal).clamp(0.0, 0.99));
+            } else if (received > 0) {
+              onProgress?.call(-1);
+            }
+          },
+        );
 
-    final data = response.data;
-    if (data == null || data.isEmpty) {
-      throw Exception('Arquivo vazio retornado pelo Google Drive.');
-    }
-    final bytes = Uint8List.fromList(data);
-    await offline.saveOfflineComic(capituloId, bytes);
-    if (_memoryCache.length >= 2) {
-      _memoryCache.remove(_memoryCache.keys.first);
-    }
-    _memoryCache[capituloId] = bytes;
-    return bytes;
+        final data = response.data;
+        if (data == null || data.isEmpty) {
+          throw Exception('Arquivo vazio retornado pelo Google Drive.');
+        }
+        final bytes = Uint8List.fromList(data);
+        await offline.saveOfflineComic(capituloId, bytes);
+        if (_memoryCache.length >= 2) {
+          _memoryCache.remove(_memoryCache.keys.first);
+        }
+        _memoryCache[capituloId] = bytes;
+        onProgress?.call(1.0);
+        return bytes;
+      } on DioException catch (e) {
+        if (e.response?.statusCode == 404) {
+          throw Exception(
+            'Arquivo não encontrado no Drive. Re-escaneie o acervo no Painel Admin.',
+          );
+        }
+        if (e.type == DioExceptionType.connectionTimeout ||
+            e.type == DioExceptionType.receiveTimeout) {
+          throw Exception(
+            'Tempo esgotado ao baixar do Drive. Verifique sua conexão e tente novamente.',
+          );
+        }
+        rethrow;
+      } finally {
+        _inFlight.remove(capituloId);
+      }
+    }();
+
+    _inFlight[capituloId] = future;
+    return future;
   }
 
   Future<LoadedComic> loadChapter({
     required String capituloId,
     required String driveFileId,
+    int? expectedBytes,
     required void Function(double progress) onProgress,
   }) async {
     final bytes = await downloadAndCacheBytes(
       capituloId: capituloId,
       driveFileId: driveFileId,
+      expectedBytes: expectedBytes,
       onProgress: onProgress,
     );
 

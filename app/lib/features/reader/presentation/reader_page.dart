@@ -135,6 +135,7 @@ class _ReaderPageState extends State<ReaderPage> {
       final comic = await _service.loadChapter(
         capituloId: _capituloId,
         driveFileId: _driveFileId,
+        expectedBytes: (widget.capitulo['tamanho_bytes'] as num?)?.toInt(),
         onProgress: (p) {
           if (mounted) setState(() => _progress = p);
         },
@@ -445,9 +446,11 @@ class _ReaderPageState extends State<ReaderPage> {
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    _progress < 1
-                        ? 'Baixando... ${(_progress * 100).toStringAsFixed(0)}%'
-                        : 'Abrindo arquivo...',
+                    _progress < 0
+                        ? 'Baixando...'
+                        : _progress < 1
+                            ? 'Baixando... ${(_progress * 100).toStringAsFixed(0)}%'
+                            : 'Abrindo arquivo...',
                     style: const TextStyle(color: Colors.white70),
                   ),
                 ],

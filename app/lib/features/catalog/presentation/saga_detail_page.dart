@@ -280,6 +280,7 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
       await _readerService.downloadAndCacheBytes(
         capituloId: id,
         driveFileId: fileId,
+        expectedBytes: (cap['tamanho_bytes'] as num?)?.toInt(),
         onProgress: (p) {
           if (mounted) setState(() => _downloadProgress[id] = p);
         },
