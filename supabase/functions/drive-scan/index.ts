@@ -154,6 +154,32 @@ function parseChapterNumber(filename: string, fallbackIndex: number): number {
   return fallbackIndex;
 }
 
+async function pruneMissingByKey(
+  // deno-lint-ignore no-explicit-any
+  adminClient: any,
+  table: string,
+  keyCol: string,
+  activeKeys: string[],
+  parentCol?: string,
+  parentId?: string,
+): Promise<number> {
+  let query = adminClient.from(table).select(`id, ${keyCol}`);
+  if (parentCol && parentId) {
+    query = query.eq(parentCol, parentId);
+  }
+  const { data: existing, error } = await query;
+  if (error || !existing) return 0;
+
+  const activeSet = new Set(activeKeys);
+  const staleIds = (existing as Array<Record<string, string>>)
+    .filter((row) => !activeSet.has(row[keyCol]))
+    .map((row) => row.id);
+
+  if (staleIds.length === 0) return 0;
+  await adminClient.from(table).delete().in('id', staleIds);
+  return staleIds.length;
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -202,7 +228,13 @@ Deno.serve(async (req) => {
 
     const accessToken = await getGoogleAccessToken(getServiceAccount());
 
-    const counts = { editoras: 0, personagens: 0, sagas: 0, capitulos: 0 };
+    const counts = {
+      editoras: 0,
+      personagens: 0,
+      sagas: 0,
+      capitulos: 0,
+      removidos: 0,
+    };
 
     // Nível 1: Editoras
     const rootItems = await listFolderChildren(accessToken, rootFolderId);
@@ -323,7 +355,25 @@ Deno.serve(async (req) => {
             if (capErr) throw capErr;
             counts.capitulos += capRows.length;
           }
+
+          counts.removidos += await pruneMissingByKey(
+            adminClient,
+            'capitulos',
+            'drive_file_id',
+            cbzFiles.map((e) => e.item.id),
+            'saga_id',
+            sagaRow.id,
+          );
         }
+
+        counts.removidos += await pruneMissingByKey(
+          adminClient,
+          'sagas',
+          'drive_folder_id',
+          mangaFolders.map((f) => f.id),
+          'personagem_id',
+          mangaPersonagem.id,
+        );
 
         // Remove personagens antigos criados quando a pasta era tratada como HQ
         await adminClient
@@ -403,6 +453,15 @@ Deno.serve(async (req) => {
 
           if (capErr) throw capErr;
           counts.capitulos += capRows.length;
+
+          counts.removidos += await pruneMissingByKey(
+            adminClient,
+            'capitulos',
+            'drive_file_id',
+            directComics.map((c) => c.id),
+            'saga_id',
+            directSagaRow.id,
+          );
         }
 
         // Nível 3: Sagas / Arcos
@@ -469,9 +528,47 @@ Deno.serve(async (req) => {
             if (capErr) throw capErr;
             counts.capitulos += capRows.length;
           }
+
+          counts.removidos += await pruneMissingByKey(
+            adminClient,
+            'capitulos',
+            'drive_file_id',
+            cbzFiles.map((e) => e.item.id),
+            'saga_id',
+            sagaRow.id,
+          );
         }
+
+        const activeSagaFolders = [
+          ...sagaFolders.map((f) => f.id),
+          ...(directComics.length > 0 ? [personagemFolder.id] : []),
+        ];
+        counts.removidos += await pruneMissingByKey(
+          adminClient,
+          'sagas',
+          'drive_folder_id',
+          activeSagaFolders,
+          'personagem_id',
+          personagemRow.id,
+        );
       }
+
+      counts.removidos += await pruneMissingByKey(
+        adminClient,
+        'personagens',
+        'drive_folder_id',
+        personagemFolders.map((f) => f.id),
+        'editora_id',
+        editoraRow.id,
+      );
     }
+
+    counts.removidos += await pruneMissingByKey(
+      adminClient,
+      'editoras',
+      'drive_folder_id',
+      editoraFolders.map((f) => f.id),
+    );
 
     return new Response(JSON.stringify({ ok: true, counts }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },

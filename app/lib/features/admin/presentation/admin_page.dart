@@ -64,10 +64,12 @@ class _AdminPageState extends State<AdminPage> {
       final data = response.data;
       if (data is Map && data['counts'] is Map) {
         final c = data['counts'] as Map;
+        final rem = (c['removidos'] as int?) ?? 0;
         setState(() {
           _scanResult =
               'Escaneado: ${c['editoras']} editora(s), ${c['personagens']} personagem(ns), '
-              '${c['sagas']} saga(s), ${c['capitulos']} capítulo(s).';
+              '${c['sagas']} saga(s), ${c['capitulos']} capítulo(s)'
+              '${rem > 0 ? ', $rem antigo(s) removido(s)' : ''}.';
           _editorasFuture = _loadEditoras();
         });
       } else {
