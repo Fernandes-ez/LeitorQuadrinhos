@@ -10,6 +10,10 @@ on:
         type: boolean
         default: false
 
+concurrency:
+  group: drive-scan-cron
+  cancel-in-progress: false
+
 jobs:
   scan-drive:
     runs-on: ubuntu-latest
@@ -28,6 +32,9 @@ jobs:
           sudo apt-get install -y p7zip-full p7zip-rar unrar || sudo apt-get install -y p7zip-full unrar
           python -m pip install --upgrade pip
           pip install google-api-python-client google-auth
+
+      - name: Validar sintaxe dos scripts Python
+        run: python -m py_compile scripts/*.py
 
       - name: Converter quadrinhos (.cbr/.rar/.cb7/.7z) para .cbz no Drive
         env:
@@ -50,3 +57,24 @@ jobs:
             -H "x-cron-secret: $DRIVE_SCAN_CRON_SECRET" \
             -H "Content-Type: application/json" \
             -d '{}'
+
+      - name: Extrair metadados de ComicInfo.xml
+        if: success()
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python scripts/sync_comicinfo.py --skip-if-unconfigured
+
+      - name: Registrar alerta em caso de falha
+        if: failure()
+        env:
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+        run: |
+          echo "### Falha na sincronização do Drive" >> "$GITHUB_STEP_SUMMARY"
+          echo "Execução: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$ALERT_WEBHOOK_URL" ]; then
+            curl -sS -X POST "$ALERT_WEBHOOK_URL" \
+              -H "Content-Type: application/json" \
+              -d "{\"content\": \"[Alexandria Comics] Falha no cron do Drive: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}\"}" || true
+          fi

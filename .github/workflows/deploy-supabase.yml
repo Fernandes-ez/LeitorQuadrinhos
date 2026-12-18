@@ -9,12 +9,24 @@ on:
       - '.github/workflows/deploy-supabase.yml'
   workflow_dispatch:
 
+concurrency:
+  group: deploy-supabase
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Setup Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Checar TypeScript das Edge Functions
+        run: deno check supabase/functions/*/index.ts
 
       - name: Setup Supabase CLI
         uses: supabase/setup-cli@v1

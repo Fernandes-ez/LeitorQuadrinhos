@@ -102,162 +102,6 @@ function stripComicExtension(filename: string): string {
   return filename.replace(/\.(cbz|cbr|pdf|zip)$/i, '');
 }
 
-function decodeXmlEntities(raw: string): string {
-  return raw
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .trim();
-}
-
-function extractXmlTag(xml: string, tag: string): string {
-  const m = xml.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, 'i'));
-  return m ? decodeXmlEntities(m[1]) : '';
-}
-
-async function inflateRaw(data: Uint8Array): Promise<Uint8Array> {
-  const ds = new DecompressionStream('deflate-raw');
-  const writer = ds.writable.getWriter();
-  writer.write(data);
-  writer.close();
-  const out = await new Response(ds.readable).arrayBuffer();
-  return new Uint8Array(out);
-}
-
-async function tryExtractComicInfo(
-  accessToken: string,
-  item: DriveItem,
-): Promise<{ sinopse: string; autor: string; tags: string[] } | null> {
-  const lower = item.name.toLowerCase();
-  if (!lower.endsWith('.cbz') && !lower.endsWith('.zip')) return null;
-
-  const totalSize = Number.parseInt(item.size ?? '0', 10);
-  if (!totalSize || totalSize < 22) return null;
-
-  try {
-    const tailStart = Math.max(0, totalSize - 65536);
-    const tailRes = await fetch(
-      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(item.id)}?alt=media&supportsAllDrives=true`,
-      {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          Range: `bytes=${tailStart}-${totalSize - 1}`,
-        },
-      },
-    );
-    if (!tailRes.ok && tailRes.status !== 206) return null;
-    const tail = new Uint8Array(await tailRes.arrayBuffer());
-    const tv = new DataView(tail.buffer, tail.byteOffset, tail.byteLength);
-
-    let eocdOffset = -1;
-    for (let i = tail.length - 22; i >= 0; i--) {
-      if (tv.getUint32(i, true) === 0x06054b50) {
-        eocdOffset = i;
-        break;
-      }
-    }
-    if (eocdOffset < 0) return null;
-
-    const cdOffset = tv.getUint32(eocdOffset + 16, true);
-    const cdSize = tv.getUint32(eocdOffset + 12, true);
-    const cdLocalStart = cdOffset - tailStart;
-    if (cdLocalStart < 0 || cdLocalStart + cdSize > tail.length) return null;
-
-    let pos = cdLocalStart;
-    const cdEnd = cdLocalStart + cdSize;
-    let found: { method: number; compSize: number; localOffset: number } | null = null;
-
-    while (pos + 46 <= cdEnd) {
-      if (tv.getUint32(pos, true) !== 0x02014b50) break;
-      const method = tv.getUint16(pos + 10, true);
-      const compSize = tv.getUint32(pos + 20, true);
-      const nameLen = tv.getUint16(pos + 28, true);
-      const extraLen = tv.getUint16(pos + 30, true);
-      const commentLen = tv.getUint16(pos + 32, true);
-      const localOffset = tv.getUint32(pos + 42, true);
-
-      const name = new TextDecoder().decode(tail.subarray(pos + 46, pos + 46 + nameLen));
-      if (name.toLowerCase().endsWith('comicinfo.xml') && compSize > 0 && compSize < 262144) {
-        found = { method, compSize, localOffset };
-        break;
-      }
-      pos += 46 + nameLen + extraLen + commentLen;
-    }
-
-    if (!found) return null;
-
-    const chunkRes = await fetch(
-      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(item.id)}?alt=media&supportsAllDrives=true`,
-      {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          Range: `bytes=${found.localOffset}-${found.localOffset + 30 + 512 + found.compSize - 1}`,
-        },
-      },
-    );
-    if (!chunkRes.ok && chunkRes.status !== 206) return null;
-    const chunk = new Uint8Array(await chunkRes.arrayBuffer());
-    if (chunk.length < 30) return null;
-
-    const lv = new DataView(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-    if (lv.getUint32(0, true) !== 0x04034b50) return null;
-    const dataStart = 30 + lv.getUint16(26, true) + lv.getUint16(28, true);
-    const dataEnd = dataStart + found.compSize;
-    if (dataEnd > chunk.length) return null;
-
-    const slice = chunk.subarray(dataStart, dataEnd);
-    const rawXml = found.method === 0 ? slice : await inflateRaw(slice);
-    const xml = new TextDecoder().decode(rawXml);
-
-    const sinopse = extractXmlTag(xml, 'Summary');
-    const writer = extractXmlTag(xml, 'Writer') || extractXmlTag(xml, 'Penciller');
-    const rawTags = [extractXmlTag(xml, 'Tags'), extractXmlTag(xml, 'Genre')]
-      .filter(Boolean)
-      .join(',');
-    const tags = Array.from(
-      new Set(
-        rawTags
-          .split(/[,;]/)
-          .map((t) => t.trim())
-          .filter(Boolean),
-      ),
-    ).slice(0, 12);
-
-    if (!sinopse && !writer && tags.length === 0) return null;
-    return { sinopse, autor: writer, tags };
-  } catch {
-    return null;
-  }
-}
-
-async function enrichSagaFromComicInfo(
-  adminClient: ReturnType<typeof createClient>,
-  accessToken: string,
-  sagaRow: { id: string; sinopse?: string | null; autor?: string | null; tags?: string[] | null },
-  firstComic?: DriveItem,
-  budget?: { remaining: number },
-): Promise<void> {
-  if (!firstComic || (budget && budget.remaining <= 0)) return;
-  const needsSinopse = !(sagaRow.sinopse ?? '').trim();
-  const needsAutor = !(sagaRow.autor ?? '').trim();
-  const needsTags = !sagaRow.tags || sagaRow.tags.length === 0;
-  if (!needsSinopse && !needsAutor && !needsTags) return;
-
-  if (budget) budget.remaining--;
-  const info = await tryExtractComicInfo(accessToken, firstComic);
-  if (!info) return;
-
-  const update: Record<string, unknown> = {};
-  if (needsSinopse && info.sinopse) update.sinopse = info.sinopse;
-  if (needsAutor && info.autor) update.autor = info.autor;
-  if (needsTags && info.tags.length > 0) update.tags = info.tags;
-  if (Object.keys(update).length === 0) return;
-
-  await adminClient.from('sagas').update(update).eq('id', sagaRow.id);
-}
-
 interface ComicWithPath {
   item: DriveItem;
   relativePath: string;
@@ -391,7 +235,6 @@ Deno.serve(async (req) => {
       capitulos: 0,
       removidos: 0,
     };
-    const comicInfoBudget = { remaining: 5 };
 
     // Nível 1: Editoras
     const rootItems = await listFolderChildren(accessToken, rootFolderId);
@@ -482,13 +325,6 @@ Deno.serve(async (req) => {
             a.relativePath.localeCompare(b.relativePath, undefined, {
               numeric: true,
             })
-          );
-          await enrichSagaFromComicInfo(
-            adminClient,
-            accessToken,
-            sagaRow,
-            cbzFiles[0]?.item,
-            comicInfoBudget,
           );
 
           const hasSubfolders = cbzFiles.some((c) => c.subLabel.length > 0);
@@ -602,13 +438,6 @@ Deno.serve(async (req) => {
 
           if (dsErr) throw dsErr;
           counts.sagas++;
-          await enrichSagaFromComicInfo(
-            adminClient,
-            accessToken,
-            directSagaRow,
-            directComics[0],
-            comicInfoBudget,
-          );
 
           const capRows = directComics.map((cbz, idx) => ({
             saga_id: directSagaRow.id,
@@ -669,13 +498,6 @@ Deno.serve(async (req) => {
             a.relativePath.localeCompare(b.relativePath, undefined, {
               numeric: true,
             })
-          );
-          await enrichSagaFromComicInfo(
-            adminClient,
-            accessToken,
-            sagaRow,
-            cbzFiles[0]?.item,
-            comicInfoBudget,
           );
 
           const hasSubfolders = cbzFiles.some((c) => c.subLabel.length > 0);
