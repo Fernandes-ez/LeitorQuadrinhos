@@ -123,17 +123,32 @@ jobs:
           if [ -z "$DL_URL" ]; then
             DL_URL="https://github.com/${{ github.repository }}/releases/download/${{ steps.ver.outputs.tag }}/AlexandriaComics-${{ steps.ver.outputs.tag }}.apk"
           fi
-          BODY=$(python3 -c 'import json,os,sys; print(json.dumps({
-            "plataforma": "android",
-            "versao": sys.argv[1],
-            "build_number": int(sys.argv[2]),
-            "download_url": sys.argv[3],
-            "notas": os.environ.get("NOTES",""),
-            "obrigatoria": sys.argv[4] == "true"
-          }))' "${{ steps.ver.outputs.version }}" "${{ steps.ver.outputs.build }}" "$DL_URL" "${{ inputs.mandatory }}")
-          curl --fail-with-body -sS -X POST "${SUPABASE_URL}/rest/v1/app_versoes" \
-            -H "apikey: ${SERVICE_KEY}" \
-            -H "Authorization: Bearer ${SERVICE_KEY}" \
-            -H "Content-Type: application/json" \
-            -H "Prefer: return=minimal" \
-            -d "$BODY"
+          python3 - "${{ steps.ver.outputs.version }}" "${{ steps.ver.outputs.build }}" "$DL_URL" "${{ inputs.mandatory }}" << 'PY'
+          import json, os, sys, urllib.request
+          supa_url = os.environ["SUPABASE_URL"].strip().rstrip("/")
+          key = os.environ["SERVICE_KEY"].strip()
+          body = json.dumps({
+              "plataforma": "android",
+              "versao": sys.argv[1],
+              "build_number": int(sys.argv[2]),
+              "download_url": sys.argv[3],
+              "notas": os.environ.get("NOTES", "").strip(),
+              "obrigatoria": sys.argv[4] == "true",
+          }).encode("utf-8")
+          headers = {
+              "apikey": key,
+              "Content-Type": "application/json",
+              "Prefer": "return=minimal",
+              "User-Agent": "AlexandriaRelease/1.0",
+          }
+          if key.startswith("eyJ"):
+              headers["Authorization"] = f"Bearer {key}"
+          req = urllib.request.Request(
+              f"{supa_url}/rest/v1/app_versoes",
+              data=body,
+              headers=headers,
+              method="POST",
+          )
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              print("app_versoes atualizado:", resp.status)
+          PY
