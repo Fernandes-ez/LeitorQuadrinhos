@@ -1,5 +1,9 @@
 """Envia o APK compilado para uma pasta do Google Drive e imprime a URL de download.
 
+Em pastas do "Meu Drive" pessoal, Service Accounts não possuem cota própria para
+criar arquivos novos (`storageQuotaExceeded`), mas podem atualizar o conteúdo de um
+arquivo já existente criado pelo dono da pasta.
+
 Variáveis de ambiente:
     GOOGLE_SERVICE_ACCOUNT_JSON  JSON da Service Account
     APK_DRIVE_FOLDER_ID          ID da pasta de APKs no Google Drive
@@ -20,27 +24,6 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 from drive_convert_comics import build_drive_service, list_children  # noqa: E402
-
-
-def _remove_old_apk(service, file_id: str, folder_id: str, name: str) -> None:
-    try:
-        service.files().update(
-            fileId=file_id,
-            body={"trashed": True},
-            supportsAllDrives=True,
-        ).execute()
-    except HttpError as exc:
-        if exc.resp.status == 403:
-            try:
-                service.files().update(
-                    fileId=file_id,
-                    removeParents=folder_id,
-                    supportsAllDrives=True,
-                ).execute()
-            except HttpError:
-                print(f"[AVISO] Sem permissão para remover APK antigo ({name}); mantendo na pasta.")
-        else:
-            raise
 
 
 def main() -> int:
@@ -64,31 +47,63 @@ def main() -> int:
         return 1
 
     service = build_drive_service(sa_raw)
-
-    # Remove APKs antigos na pasta antes de subir o novo
-    for item in list_children(service, folder_id):
-        if item["name"].lower().endswith(".apk"):
-            _remove_old_apk(service, item["id"], folder_id, item["name"])
-
     media = MediaFileUpload(
         str(args.apk_path),
         mimetype="application/vnd.android.package-archive",
         resumable=True,
         chunksize=10 * 1024 * 1024,
     )
-    created = (
-        service.files()
-        .create(
-            body={"name": args.apk_path.name, "parents": [folder_id]},
-            media_body=media,
-            fields="id, name",
-            supportsAllDrives=True,
-        )
-        .execute()
-    )
-    file_id = created["id"]
 
-    # Tenta garantir leitura pública pelo link (ignora se a pasta já herdar)
+    existing_apks = [
+        item
+        for item in list_children(service, folder_id)
+        if item["name"].lower().endswith(".apk")
+    ]
+
+    file_id: str | None = None
+    if existing_apks:
+        target = existing_apks[0]
+        try:
+            updated = (
+                service.files()
+                .update(
+                    fileId=target["id"],
+                    body={"name": args.apk_path.name},
+                    media_body=media,
+                    fields="id, name",
+                    supportsAllDrives=True,
+                )
+                .execute()
+            )
+            file_id = updated["id"]
+            print(f"[OK] APK atualizado no Drive: {updated['name']}")
+        except HttpError as exc:
+            print(f"[AVISO] Não foi possível atualizar {target['name']}: {exc}")
+
+    if file_id is None:
+        try:
+            created = (
+                service.files()
+                .create(
+                    body={"name": args.apk_path.name, "parents": [folder_id]},
+                    media_body=media,
+                    fields="id, name",
+                    supportsAllDrives=True,
+                )
+                .execute()
+            )
+            file_id = created["id"]
+            print(f"[OK] APK criado no Drive: {created['name']}")
+        except HttpError as exc:
+            if "storageQuotaExceeded" in str(exc):
+                print(
+                    "[AVISO] Service Account não tem cota para criar arquivos novos no Meu Drive. "
+                    "Deixe um arquivo .apk seu na pasta para o Actions atualizá-lo por cima, "
+                    "ou use APK_DRIVE_URL."
+                )
+                return 0
+            raise
+
     try:
         service.permissions().create(
             fileId=file_id,
@@ -99,7 +114,7 @@ def main() -> int:
         pass
 
     dl_url = f"https://drive.google.com/uc?export=download&id={file_id}"
-    print(f"[OK] APK enviado ao Drive: {created['name']} -> {dl_url}")
+    print(f"[OK] Link direto: {dl_url}")
 
     gh_out = os.environ.get("GITHUB_OUTPUT")
     if gh_out:
