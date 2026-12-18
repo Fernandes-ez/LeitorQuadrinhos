@@ -67,7 +67,7 @@ as $$
   select
     p.id as usuario_id,
     p.nome,
-    count(h.id) filter (where h.concluido = true)::bigint as capitulos_concluidos,
+    count(h.capitulo_id) filter (where h.concluido = true)::bigint as capitulos_concluidos,
     (select qtd from total) as total_capitulos
   from public.perfis p
   join public.historico_leitura h on h.usuario_id = p.id
@@ -75,7 +75,7 @@ as $$
   where p.ativo = true
     and public.is_active_member()
   group by p.id, p.nome
-  having count(h.id) > 0
+  having count(h.capitulo_id) > 0
   order by capitulos_concluidos desc, p.nome asc
   limit 12;
 $$;
