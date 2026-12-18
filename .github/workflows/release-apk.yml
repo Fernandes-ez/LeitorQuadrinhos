@@ -1,0 +1,113 @@
+name: Release APK (Android)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: 'Notas da versão'
+        type: string
+        default: ''
+      mandatory:
+        description: 'Atualização obrigatória'
+        type: boolean
+        default: false
+      universal:
+        description: 'Gerar APK universal (maior; padrão é arm64)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        working-directory: app
+        run: flutter pub get
+
+      - name: Run tests
+        working-directory: app
+        run: flutter test --no-pub
+
+      - name: Ler versão do pubspec.yaml
+        id: ver
+        working-directory: app
+        run: |
+          LINE=$(grep -E '^version:' pubspec.yaml | head -n1 | awk '{print $2}')
+          VER_NAME=${LINE%%+*}
+          BUILD_NUM=${LINE##*+}
+          echo "version=$VER_NAME" >> "$GITHUB_OUTPUT"
+          echo "build=$BUILD_NUM" >> "$GITHUB_OUTPUT"
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" != v* ]]; then
+            TAG="v${VER_NAME}-b${BUILD_NUM}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Build APK release
+        working-directory: app
+        run: |
+          TARGET_FLAG="--target-platform android-arm64"
+          if [ "${{ inputs.universal }}" = "true" ]; then
+            TARGET_FLAG=""
+          fi
+          flutter build apk --release $TARGET_FLAG \
+            --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }} \
+            --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
+          cp build/app/outputs/flutter-apk/app-release.apk \
+            "build/app/outputs/flutter-apk/AlexandriaComics-${{ steps.ver.outputs.tag }}.apk"
+
+      - name: Publicar no GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: Alexandria Comics ${{ steps.ver.outputs.tag }}
+          body: ${{ inputs.notes || 'Nova versão do Alexandria Comics.' }}
+          files: app/build/app/outputs/flutter-apk/AlexandriaComics-${{ steps.ver.outputs.tag }}.apk
+
+      - name: Publicar aviso em app_versoes (opcional)
+        if: secrets.SUPABASE_SERVICE_ROLE_KEY != ''
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          APK_DRIVE_URL: ${{ secrets.APK_DRIVE_URL }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          DL_URL="${APK_DRIVE_URL}"
+          if [ -z "$DL_URL" ]; then
+            DL_URL="https://github.com/${{ github.repository }}/releases/download/${{ steps.ver.outputs.tag }}/AlexandriaComics-${{ steps.ver.outputs.tag }}.apk"
+          fi
+          BODY=$(python3 -c 'import json,os,sys; print(json.dumps({
+            "plataforma": "android",
+            "versao": sys.argv[1],
+            "build_number": int(sys.argv[2]),
+            "download_url": sys.argv[3],
+            "notas": os.environ.get("NOTES",""),
+            "obrigatoria": sys.argv[4] == "true"
+          }))' "${{ steps.ver.outputs.version }}" "${{ steps.ver.outputs.build }}" "$DL_URL" "${{ inputs.mandatory }}")
+          curl --fail-with-body -sS -X POST "${SUPABASE_URL}/rest/v1/app_versoes" \
+            -H "apikey: ${SERVICE_KEY}" \
+            -H "Authorization: Bearer ${SERVICE_KEY}" \
+            -H "Content-Type: application/json" \
+            -H "Prefer: return=minimal" \
+            -d "$BODY"

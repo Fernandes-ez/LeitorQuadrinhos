@@ -11,6 +11,9 @@ param(
   [string]$Notes = "",
   [string]$Version = "",
   [switch]$Mandatory,
+  [switch]$Universal,
+  [switch]$SkipTests,
+  [switch]$AutoTag,
   [string]$DownloadUrl = ""
 )
 
@@ -24,6 +27,17 @@ $flutterBin = "C:\Users\enzod\OneDrive\Imagens\flutter\bin\flutter.bat"
 
 if (-not (Test-Path $pubspecPath)) { throw "pubspec.yaml não encontrado em $pubspecPath" }
 if (-not (Test-Path $envJsonPath)) { throw ".env.json não encontrado em $envJsonPath" }
+
+# 0. Gate de qualidade: rodar testes antes de incrementar versão
+if (-not $SkipTests) {
+  Push-Location $appDir
+  try {
+    & $flutterBin test --no-pub
+    if ($LASTEXITCODE -ne 0) { throw "Testes falharam. Release abortado." }
+  } finally {
+    Pop-Location
+  }
+}
 
 # 1. Ler e incrementar versão (patch) e build_number no pubspec.yaml
 $pubspec = Get-Content $pubspecPath -Raw
@@ -47,10 +61,14 @@ $pubspecUpdated = [regex]::Replace(
 Set-Content -Path $pubspecPath -Value $pubspecUpdated -NoNewline
 Write-Host "Versão atualizada no pubspec.yaml: $newVersionFull" -ForegroundColor Cyan
 
-# 2. Compilar APK release
+# 2. Compilar APK release (arm64 por padrão para reduzir tamanho; use -Universal para todas as ABIs)
 Push-Location $appDir
 try {
-  & $flutterBin build apk --release --dart-define-from-file=.env.json
+  $buildArgs = @("build", "apk", "--release", "--dart-define-from-file=.env.json")
+  if (-not $Universal) {
+    $buildArgs += @("--target-platform", "android-arm64")
+  }
+  & $flutterBin @buildArgs
   if ($LASTEXITCODE -ne 0) { throw "Falha no flutter build apk." }
 } finally {
   Pop-Location
@@ -101,4 +119,16 @@ if ($targetUrl -and $serviceKey) {
   Write-Host "`nDica: para publicar o aviso no Supabase automaticamente também," -ForegroundColor Yellow
   Write-Host "crie scripts/.release.json com 'APK_DRIVE_URL' e 'SUPABASE_SERVICE_ROLE_KEY' (nunca no .env.json)."
   Write-Host "Ou publique manualmente no Painel Admin -> Versão: $verName | Build: $newBuild"
+}
+
+if ($AutoTag) {
+  Push-Location $repoRoot
+  try {
+    git add app/pubspec.yaml
+    git commit -m "chore(release): v$verName+$newBuild"
+    git tag "v$verName"
+    Write-Host "Commit e tag v$verName criados! Rode 'git push --follow-tags' para enviar." -ForegroundColor Cyan
+  } finally {
+    Pop-Location
+  }
 }

@@ -26,10 +26,15 @@ jobs:
         working-directory: app
         run: flutter pub get
 
+      - name: Run tests
+        working-directory: app
+        run: flutter test --no-pub
+
       - name: Build Web
         working-directory: app
         run: |
           flutter build web --release \
+            --pwa-strategy=none \
             --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }} \
             --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
 
