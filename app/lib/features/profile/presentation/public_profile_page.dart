@@ -7,6 +7,7 @@ import '../../../shared/widgets/smart_cover.dart';
 import '../../catalog/presentation/saga_detail_page.dart';
 import '../../chat/presentation/chat_groups_page.dart';
 import '../../reader/presentation/reader_page.dart';
+import 'club_badges_section.dart';
 
 /// Perfil público de um membro: seguir, recém-lidos, lista de gostei e recomendações.
 class PublicProfilePage extends StatefulWidget {
@@ -280,6 +281,8 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
                       ),
                     ),
                   ),
+                  const SizedBox(height: 18),
+                  ClubBadgesSection(userId: widget.userId),
                   const SizedBox(height: 22),
                   Text(
                     'Recém-lidos',

@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../auth/data/device_service.dart';
 import '../../reader/presentation/downloads_page.dart';
+import 'club_badges_section.dart';
 import 'public_profile_page.dart';
 
 typedef _ProfileStats = ({
@@ -300,6 +301,10 @@ class _ProfilePageState extends State<ProfilePage> {
           },
         ),
         const SizedBox(height: 16),
+        if (_client.auth.currentUser?.id != null) ...[
+          ClubBadgesSection(userId: _client.auth.currentUser!.id),
+          const SizedBox(height: 16),
+        ],
         Row(
           children: [
             Expanded(

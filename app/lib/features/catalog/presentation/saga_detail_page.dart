@@ -314,6 +314,99 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
     }
   }
 
+  Future<void> _markUpToHereAsRead(
+    List<Map<String, dynamic>> capitulos,
+    int targetIdx,
+  ) async {
+    final userId = _client.auth.currentUser?.id;
+    if (userId == null) return;
+    final now = DateTime.now().toUtc().toIso8601String();
+    final rows = capitulos
+        .take(targetIdx + 1)
+        .map((c) => {
+              'usuario_id': userId,
+              'capitulo_id': c['id'],
+              'concluido': true,
+              'atualizado_em': now,
+            })
+        .toList();
+    await _client
+        .from('historico_leitura')
+        .upsert(rows, onConflict: 'usuario_id,capitulo_id');
+    await _loadHistorico(capitulos.map((c) => c['id'] as String).toList());
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('${rows.length} capítulo(s) marcado(s) como lido(s)!'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _toggleChapterRead(
+    List<Map<String, dynamic>> capitulos,
+    Map<String, dynamic> cap,
+    bool concluido,
+  ) async {
+    final userId = _client.auth.currentUser?.id;
+    if (userId == null) return;
+    await _client.from('historico_leitura').upsert(
+      {
+        'usuario_id': userId,
+        'capitulo_id': cap['id'],
+        'concluido': concluido,
+        'atualizado_em': DateTime.now().toUtc().toIso8601String(),
+      },
+      onConflict: 'usuario_id,capitulo_id',
+    );
+    await _loadHistorico(capitulos.map((c) => c['id'] as String).toList());
+  }
+
+  void _showChapterActionsSheet(
+    List<Map<String, dynamic>> capitulos,
+    int idx,
+    bool isDone,
+  ) {
+    final cap = capitulos[idx];
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.done_all_rounded),
+              title: Text('Marcar até aqui como lido (${idx + 1} cap.)'),
+              subtitle: const Text(
+                'Marca este e todos os capítulos anteriores como concluídos.',
+              ),
+              onTap: () {
+                Navigator.pop(ctx);
+                _markUpToHereAsRead(capitulos, idx);
+              },
+            ),
+            ListTile(
+              leading: Icon(
+                isDone
+                    ? Icons.remove_done_rounded
+                    : Icons.check_circle_outline_rounded,
+              ),
+              title: Text(
+                isDone
+                    ? 'Desmarcar este capítulo como lido'
+                    : 'Marcar apenas este como lido',
+              ),
+              onTap: () {
+                Navigator.pop(ctx);
+                _toggleChapterRead(capitulos, cap, !isDone);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _loadHistorico(List<String> capituloIds) async {
     final userId = _client.auth.currentUser?.id;
     if (userId == null || capituloIds.isEmpty) return;
@@ -712,6 +805,11 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
                         ),
                       ),
                       title: Text(displayTitle),
+                      onLongPress: () => _showChapterActionsSheet(
+                        capitulos,
+                        idx,
+                        prog?['concluido'] == true,
+                      ),
                       subtitle: Row(
                         children: [
                           if (sizeLabel.isNotEmpty) Text(sizeLabel),
