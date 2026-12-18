@@ -34,7 +34,7 @@ jobs:
           supabase link --project-ref rawqqjuzkepqlefryhde
 
           if [ -n "$SUPABASE_DB_PASSWORD" ]; then
-            supabase db push
+            supabase db push --remote
           else
             echo "[AVISO] SUPABASE_DB_PASSWORD não configurado; migrations SQL puladas."
           fi
