@@ -60,7 +60,7 @@ jobs:
           echo "build=$BUILD_NUM" >> "$GITHUB_OUTPUT"
           TAG="${GITHUB_REF_NAME}"
           if [[ "$TAG" != v* ]]; then
-            TAG="v${VER_NAME}-b${BUILD_NUM}"
+            TAG="v${VER_NAME}"
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
