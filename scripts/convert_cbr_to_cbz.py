@@ -36,23 +36,18 @@ def find_extractor() -> str:
     )
 
 
-def convert_file(cbr_path: Path, extractor: str, delete_original: bool) -> None:
-    cbz_path = cbr_path.with_suffix(".cbz")
-    if cbz_path.exists():
-        print(f"[PULADO] Já existe: {cbz_path.name}")
-        return
-
+def convert_archive_to_cbz(src_path: Path, cbz_path: Path, extractor: str) -> int:
+    """Extrai imagens de um arquivo compactado (.cbr/.rar/.7z/.cb7) e grava em .cbz."""
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
         cmd = (
-            [extractor, "x", "-y", f"-o{tmp_dir}", str(cbr_path)]
+            [extractor, "x", "-y", f"-o{tmp_dir}", str(src_path)]
             if "7z" in Path(extractor).name.lower()
-            else [extractor, "x", "-y", str(cbr_path), str(tmp_dir)]
+            else [extractor, "x", "-y", str(src_path), str(tmp_dir)]
         )
         res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode != 0:
-            print(f"[ERRO] {cbr_path.name}: {res.stderr.strip() or res.stdout.strip()}")
-            return
+            raise RuntimeError(res.stderr.strip() or res.stdout.strip() or f"exit {res.returncode}")
 
         files = sorted(
             p
@@ -60,14 +55,32 @@ def convert_file(cbr_path: Path, extractor: str, delete_original: bool) -> None:
             if p.is_file() and p.suffix.lower() in IMAGE_EXTS
         )
         if not files:
-            print(f"[AVISO] Nenhuma imagem encontrada em {cbr_path.name}")
-            return
+            return 0
 
         with zipfile.ZipFile(cbz_path, "w", compression=zipfile.ZIP_STORED) as zf:
             for img in files:
                 zf.write(img, arcname=img.relative_to(tmp_dir).as_posix())
 
-    print(f"[OK] {cbr_path.name} -> {cbz_path.name} ({len(files)} páginas)")
+        return len(files)
+
+
+def convert_file(cbr_path: Path, extractor: str, delete_original: bool) -> None:
+    cbz_path = cbr_path.with_suffix(".cbz")
+    if cbz_path.exists():
+        print(f"[PULADO] Já existe: {cbz_path.name}")
+        return
+
+    try:
+        page_count = convert_archive_to_cbz(cbr_path, cbz_path, extractor)
+    except RuntimeError as exc:
+        print(f"[ERRO] {cbr_path.name}: {exc}")
+        return
+
+    if page_count == 0:
+        print(f"[AVISO] Nenhuma imagem encontrada em {cbr_path.name}")
+        return
+
+    print(f"[OK] {cbr_path.name} -> {cbz_path.name} ({page_count} páginas)")
     if delete_original:
         cbr_path.unlink()
 
