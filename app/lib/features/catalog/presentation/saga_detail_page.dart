@@ -33,6 +33,9 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
   bool _downloadingAll = false;
   int? _nota;
   bool _favorito = false;
+  String _resenha = '';
+  List<String> _climas = const [];
+  late Future<List<Map<String, dynamic>>> _reviewsFuture;
   bool _isAdmin = false;
 
   String get _sagaId => _saga['id'] as String;
@@ -43,6 +46,7 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
     _saga = Map<String, dynamic>.from(widget.saga);
     _capitulosFuture = _loadCapitulos();
     _loadAvaliacao();
+    _reviewsFuture = _loadReviews();
     _loadAdminStatus();
   }
 
@@ -436,20 +440,52 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
       setState(() {
         _nota = row['nota'] as int?;
         _favorito = (row['favorito'] as bool?) ?? false;
+        _resenha = (row['resenha'] as String?) ?? '';
+        _climas = ((row['climas'] as List<dynamic>?) ?? const [])
+            .map((e) => e.toString())
+            .toList();
       });
     }
   }
 
-  Future<void> _saveAvaliacao({int? nota, bool? favorito}) async {
+  Future<List<Map<String, dynamic>>> _loadReviews() async {
+    try {
+      final rows = await _client
+          .from('avaliacoes')
+          .select('usuario_id, nota, resenha, climas, atualizado_em, perfis(nome)')
+          .eq('saga_id', _sagaId)
+          .order('atualizado_em', ascending: false)
+          .limit(20);
+      return (rows as List<dynamic>)
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .where((r) =>
+              ((r['resenha'] as String?) ?? '').trim().isNotEmpty ||
+              ((r['climas'] as List<dynamic>?) ?? const []).isNotEmpty)
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> _saveAvaliacao({
+    int? nota,
+    bool? favorito,
+    String? resenha,
+    List<String>? climas,
+  }) async {
     final userId = _client.auth.currentUser?.id;
     if (userId == null) return;
 
     final nextNota = nota ?? _nota ?? 1;
     final nextFav = favorito ?? _favorito;
+    final nextResenha = resenha ?? _resenha;
+    final nextClimas = climas ?? _climas;
 
     setState(() {
       _nota = nextNota;
       _favorito = nextFav;
+      _resenha = nextResenha;
+      _climas = nextClimas;
     });
 
     await _client.from('avaliacoes').upsert({
@@ -457,8 +493,92 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
       'saga_id': _sagaId,
       'nota': nextNota,
       'favorito': nextFav,
+      'resenha': nextResenha,
+      'climas': nextClimas,
       'atualizado_em': DateTime.now().toUtc().toIso8601String(),
     });
+    if (mounted && (resenha != null || climas != null)) {
+      setState(() => _reviewsFuture = _loadReviews());
+    }
+  }
+
+  Future<void> _showReviewDialog() async {
+    const moodOptions = [
+      'Sombrio',
+      'Ação rápida',
+      'Emocionante',
+      'Plot twist',
+      'Divertido',
+      'Épico',
+    ];
+    final ctrl = TextEditingController(text: _resenha);
+    final selectedMoods = List<String>.from(_climas);
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Mini-resenha & Clima'),
+          content: SizedBox(
+            width: 380,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: ctrl,
+                  maxLines: 3,
+                  maxLength: 280,
+                  decoration: const InputDecoration(
+                    hintText: 'O que você achou dessa saga? (estilo Letterboxd)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                const Text('Clima da obra:', style: TextStyle(fontSize: 12)),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: moodOptions.map((m) {
+                    final sel = selectedMoods.contains(m);
+                    return FilterChip(
+                      label: Text(m),
+                      selected: sel,
+                      onSelected: (v) {
+                        setDialogState(() {
+                          if (v) {
+                            selectedMoods.add(m);
+                          } else {
+                            selectedMoods.remove(m);
+                          }
+                        });
+                      },
+                    );
+                  }).toList(),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Salvar'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok == true) {
+      await _saveAvaliacao(
+        resenha: ctrl.text.trim(),
+        climas: selectedMoods,
+      );
+    }
   }
 
   String _formatBytes(dynamic size) {
@@ -641,6 +761,15 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
                           label: const Text('Quero Ler'),
                           selected: _favorito,
                           onSelected: (v) => _saveAvaliacao(favorito: v),
+                        ),
+                        ActionChip(
+                          avatar: const Icon(Icons.rate_review_outlined, size: 16),
+                          label: Text(
+                            _resenha.isNotEmpty || _climas.isNotEmpty
+                                ? 'Editar resenha'
+                                : 'Mini-resenha',
+                          ),
+                          onPressed: _showReviewDialog,
                         ),
                       ],
                     ),
@@ -909,6 +1038,88 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
                     ],
                   );
                 }),
+                ],
+              );
+            },
+          ),
+          FutureBuilder<List<Map<String, dynamic>>>(
+            future: _reviewsFuture,
+            builder: (context, snap) {
+              final reviews = snap.data ?? const [];
+              if (reviews.isEmpty) return const SizedBox.shrink();
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const SizedBox(height: 24),
+                  Text(
+                    'Opiniões do Clube',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  ...reviews.map((r) {
+                    final nome =
+                        ((r['perfis'] as Map?)?['nome'] as String?) ?? 'Membro';
+                    final texto = (r['resenha'] as String?) ?? '';
+                    final climas = ((r['climas'] as List<dynamic>?) ?? const [])
+                        .map((e) => e.toString())
+                        .toList();
+                    final nota = r['nota'] as int?;
+                    final notaIcon = nota == 2
+                        ? '❤️'
+                        : nota == 1
+                            ? '👍'
+                            : nota == -1
+                                ? '👎'
+                                : '';
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Text(
+                                  nome,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    color: theme.colorScheme.primary,
+                                  ),
+                                ),
+                                if (notaIcon.isNotEmpty) ...[
+                                  const SizedBox(width: 6),
+                                  Text(notaIcon),
+                                ],
+                              ],
+                            ),
+                            if (texto.isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              Text(texto),
+                            ],
+                            if (climas.isNotEmpty) ...[
+                              const SizedBox(height: 6),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                children: climas
+                                    .map((c) => Chip(
+                                          label: Text(c,
+                                              style:
+                                                  const TextStyle(fontSize: 11)),
+                                          visualDensity: VisualDensity.compact,
+                                          padding: EdgeInsets.zero,
+                                        ))
+                                    .toList(),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    );
+                  }),
                 ],
               );
             },

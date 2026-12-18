@@ -5,6 +5,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../shared/services/update_service.dart';
 import '../../../shared/widgets/chapter_cover.dart';
 import '../../../shared/widgets/club_emblem.dart';
+import '../../../shared/widgets/features_onboarding_sheet.dart';
 import '../../../shared/widgets/smart_cover.dart';
 import '../../admin/presentation/admin_page.dart';
 import '../../auth/data/device_service.dart';
@@ -65,8 +66,9 @@ class _HomePageState extends State<HomePage> {
     _tagsFuture = _loadTags();
     _loadUnreadNotifications();
     _loadUnreadChat();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) UpdateService.checkForUpdate(context);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (mounted) await UpdateService.checkForUpdate(context);
+      if (mounted) await showFeaturesOnboardingIfNeeded(context);
     });
   }
 

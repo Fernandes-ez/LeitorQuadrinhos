@@ -36,14 +36,113 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   bool _sending = false;
   bool _isGroupAdmin = false;
 
+  String? _buddySagaId;
+  Map<String, dynamic>? _buddySaga;
+  List<Map<String, dynamic>> _buddyProgress = const [];
+
   String get _grupoId => widget.grupo['id'] as String;
   String get _currentUserId => _client.auth.currentUser?.id ?? '';
 
   @override
   void initState() {
     super.initState();
+    _buddySagaId = widget.grupo['buddy_saga_id'] as String?;
+    _markReadAndLoad();
+  }
+
+  Future<void> _markReadAndLoad() async {
     _markAsRead();
     _loadGroupRole();
+    _loadBuddyRead();
+  }
+
+  Future<void> _loadBuddyRead() async {
+    try {
+      final grp = await _client
+          .from('chat_grupos')
+          .select('buddy_saga_id, sagas(*, capitulos(drive_file_id))')
+          .eq('id', _grupoId)
+          .maybeSingle();
+      if (!mounted) return;
+      final sid = grp?['buddy_saga_id'] as String?;
+      if (sid == null) {
+        setState(() {
+          _buddySagaId = null;
+          _buddySaga = null;
+          _buddyProgress = const [];
+        });
+        return;
+      }
+      final prog = await _client.rpc(
+        'buddy_read_progresso',
+        params: {'p_grupo_id': _grupoId},
+      );
+      if (!mounted) return;
+      setState(() {
+        _buddySagaId = sid;
+        _buddySaga = grp?['sagas'] is Map
+            ? Map<String, dynamic>.from(grp!['sagas'] as Map)
+            : null;
+        _buddyProgress = (prog as List<dynamic>)
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList();
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _pickBuddySaga() async {
+    final sagasRaw = await _client
+        .from('sagas')
+        .select('id, titulo')
+        .order('titulo', ascending: true)
+        .limit(200);
+    if (!mounted) return;
+    final sagas = (sagasRaw as List<dynamic>)
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+
+    final picked = await showModalBottomSheet<String?>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(14),
+              child: Text(
+                'Buddy Read • Leitura Conjunta',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+              ),
+            ),
+            if (_buddySagaId != null)
+              ListTile(
+                leading: const Icon(Icons.link_off_rounded),
+                title: const Text('Desvincular saga atual'),
+                onTap: () => Navigator.pop(ctx, ''),
+              ),
+            Flexible(
+              child: ListView.builder(
+                shrinkWrap: true,
+                itemCount: sagas.length,
+                itemBuilder: (_, i) {
+                  final s = sagas[i];
+                  return ListTile(
+                    leading: const Icon(Icons.menu_book_rounded),
+                    title: Text((s['titulo'] as String?) ?? 'Saga'),
+                    onTap: () => Navigator.pop(ctx, s['id'] as String),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    await _client.from('chat_grupos').update({
+      'buddy_saga_id': picked.isEmpty ? null : picked,
+    }).eq('id', _grupoId);
+    _loadBuddyRead();
   }
 
   @override
@@ -616,6 +715,14 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
           ),
         ),
         actions: [
+          IconButton(
+            tooltip: 'Leitura Conjunta (Buddy Read)',
+            icon: Icon(
+              Icons.menu_book_rounded,
+              color: _buddySagaId != null ? theme.colorScheme.primary : null,
+            ),
+            onPressed: _pickBuddySaga,
+          ),
           if (!isDm)
             IconButton(
               tooltip: 'Membros do grupo',
@@ -626,6 +733,67 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       ),
       body: Column(
         children: [
+          if (_buddySaga != null)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: const BoxDecoration(
+                color: AppTheme.surfaceCard,
+                border: Border(
+                  bottom: BorderSide(color: AppTheme.borderHairline),
+                ),
+              ),
+              child: InkWell(
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => SagaDetailPage(saga: _buddySaga!),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.menu_book_rounded,
+                            size: 16, color: theme.colorScheme.primary),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            'Buddy Read: ${(_buddySaga!['titulo'] as String?) ?? 'Saga'}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                        const Icon(Icons.chevron_right_rounded, size: 18),
+                      ],
+                    ),
+                    if (_buddyProgress.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 4,
+                        children: _buddyProgress.map((p) {
+                          final done =
+                              (p['capitulos_concluidos'] as num?)?.toInt() ?? 0;
+                          final total =
+                              (p['total_capitulos'] as num?)?.toInt() ?? 0;
+                          return Text(
+                            '${p['nome']}: $done/$total',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: AppTheme.textMuted,
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
           Expanded(
             child: StreamBuilder<List<Map<String, dynamic>>>(
               stream: _client

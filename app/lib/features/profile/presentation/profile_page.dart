@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../shared/widgets/features_onboarding_sheet.dart';
 import '../../auth/data/device_service.dart';
 import '../../reader/presentation/downloads_page.dart';
+import '../../reader/presentation/reader_page.dart';
 import 'club_badges_section.dart';
 import 'public_profile_page.dart';
+import 'top_sagas_section.dart';
 
 typedef _ProfileStats = ({
   int lidos,
@@ -132,6 +135,88 @@ class _ProfilePageState extends State<ProfilePage> {
     );
     _cachedStats[userId] = stats;
     return stats;
+  }
+
+  Future<void> _showSavedBookmarksSheet() async {
+    final uid = _client.auth.currentUser?.id;
+    if (uid == null) return;
+    final rows = await _client
+        .from('marcadores_leitura')
+        .select('id, pagina, nota, criado_em, capitulos(*, sagas(titulo))')
+        .eq('usuario_id', uid)
+        .order('criado_em', ascending: false)
+        .limit(50);
+    if (!mounted) return;
+    final list = (rows as List<dynamic>)
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.sizeOf(ctx).height * 0.65,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(14),
+                child: Text(
+                  'Momentos Marcados (${list.length})',
+                  style: Theme.of(ctx)
+                      .textTheme
+                      .titleMedium
+                      ?.copyWith(fontWeight: FontWeight.bold),
+                ),
+              ),
+              Expanded(
+                child: list.isEmpty
+                    ? const Center(
+                        child: Text(
+                          'Nenhum marcador salvo com nota ainda.',
+                        ),
+                      )
+                    : ListView.builder(
+                        itemCount: list.length,
+                        itemBuilder: (_, i) {
+                          final m = list[i];
+                          final cap = m['capitulos'] as Map<String, dynamic>?;
+                          final saga = cap?['sagas'] as Map<String, dynamic>?;
+                          final nota = (m['nota'] as String?) ?? '';
+                          final pag = (m['pagina'] as num?)?.toInt() ?? 1;
+                          return ListTile(
+                            leading: const Icon(Icons.bookmark_rounded),
+                            title: Text(
+                              '${(saga?['titulo'] as String?) ?? 'Saga'} • Cap. ${cap?['numero'] ?? '?'} (Pág. $pag)',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: nota.isNotEmpty
+                                ? Text(nota, maxLines: 2)
+                                : null,
+                            onTap: cap == null
+                                ? null
+                                : () {
+                                    Navigator.pop(ctx);
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) => ReaderPage(
+                                          capitulo: Map<String, dynamic>.from(
+                                              cap),
+                                          initialPage: pag,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -302,6 +387,11 @@ class _ProfilePageState extends State<ProfilePage> {
         ),
         const SizedBox(height: 16),
         if (_client.auth.currentUser?.id != null) ...[
+          TopSagasSection(
+            userId: _client.auth.currentUser!.id,
+            editable: true,
+          ),
+          const SizedBox(height: 12),
           ClubBadgesSection(userId: _client.auth.currentUser!.id),
           const SizedBox(height: 16),
         ],
@@ -338,6 +428,27 @@ class _ProfilePageState extends State<ProfilePage> {
                 },
                 icon: const Icon(Icons.person_search_outlined, size: 18),
                 label: const Text('Seguindo'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: _showSavedBookmarksSheet,
+                icon: const Icon(Icons.bookmarks_outlined, size: 18),
+                label: const Text('Momentos'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () =>
+                    showFeaturesOnboardingIfNeeded(context, force: true),
+                icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+                label: const Text('Novidades'),
               ),
             ),
           ],

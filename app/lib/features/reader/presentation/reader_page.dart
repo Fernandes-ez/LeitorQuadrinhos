@@ -416,7 +416,64 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   Future<void> _toggleBookmark() async {
+    final already = _bookmarks.contains(_currentPage);
+    final client = Supabase.instance.client;
+    final uid = client.auth.currentUser?.id;
+
+    if (already) {
+      final updated = await _service.toggleBookmark(_capituloId, _currentPage);
+      if (uid != null) {
+        await client
+            .from('marcadores_leitura')
+            .delete()
+            .eq('usuario_id', uid)
+            .eq('capitulo_id', _capituloId)
+            .eq('pagina', _currentPage);
+      }
+      if (mounted) setState(() => _bookmarks = updated);
+      return;
+    }
+
+    final noteCtrl = TextEditingController();
+    final save = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Marcar página $_currentPage'),
+        content: TextField(
+          controller: noteCtrl,
+          maxLines: 2,
+          maxLength: 140,
+          decoration: const InputDecoration(
+            hintText: 'Nota pessoal (opcional)...',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Salvar'),
+          ),
+        ],
+      ),
+    );
+    if (save != true || !mounted) return;
+
     final updated = await _service.toggleBookmark(_capituloId, _currentPage);
+    if (uid != null) {
+      await client.from('marcadores_leitura').upsert(
+        {
+          'usuario_id': uid,
+          'capitulo_id': _capituloId,
+          'pagina': _currentPage,
+          'nota': noteCtrl.text.trim(),
+        },
+        onConflict: 'usuario_id,capitulo_id,pagina',
+      );
+    }
     if (mounted) setState(() => _bookmarks = updated);
   }
 
@@ -797,6 +854,8 @@ class _ReaderPageState extends State<ReaderPage> {
                 ),
             ],
           ),
+          const SizedBox(height: 16),
+          _ChapterEndCommentsPreview(capituloId: _capituloId),
         ],
       ),
     );
@@ -1353,6 +1412,148 @@ class _ReaderPageState extends State<ReaderPage> {
         const SnackBar(content: Text('Página compartilhada no chat!')),
       );
     }
+  }
+}
+
+class _ChapterEndCommentsPreview extends StatefulWidget {
+  const _ChapterEndCommentsPreview({required this.capituloId});
+
+  final String capituloId;
+
+  @override
+  State<_ChapterEndCommentsPreview> createState() =>
+      _ChapterEndCommentsPreviewState();
+}
+
+class _ChapterEndCommentsPreviewState
+    extends State<_ChapterEndCommentsPreview> {
+  final _client = Supabase.instance.client;
+  final _ctrl = TextEditingController();
+  late Future<List<Map<String, dynamic>>> _future;
+  bool _sending = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = _loadTopComments();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  Future<List<Map<String, dynamic>>> _loadTopComments() async {
+    try {
+      final rows = await _client
+          .from('comentarios')
+          .select('id, texto, contem_spoiler, perfis!comentarios_usuario_id_fkey(nome)')
+          .eq('capitulo_id', widget.capituloId)
+          .isFilter('parent_id', null)
+          .order('criado_em', ascending: false)
+          .limit(2);
+      return (rows as List<dynamic>)
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> _sendQuickComment() async {
+    final text = _ctrl.text.trim();
+    final uid = _client.auth.currentUser?.id;
+    if (text.isEmpty || uid == null || _sending) return;
+    setState(() => _sending = true);
+    try {
+      await _client.from('comentarios').insert({
+        'usuario_id': uid,
+        'capitulo_id': widget.capituloId,
+        'texto': text,
+        'contem_spoiler': false,
+      });
+      _ctrl.clear();
+      if (mounted) setState(() => _future = _loadTopComments());
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        FutureBuilder<List<Map<String, dynamic>>>(
+          future: _future,
+          builder: (_, snap) {
+            final items = snap.data ?? const [];
+            if (items.isEmpty) return const SizedBox.shrink();
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Comentários recentes',
+                  style: TextStyle(color: Colors.white70, fontSize: 12),
+                ),
+                const SizedBox(height: 6),
+                ...items.map((c) {
+                  final autor =
+                      ((c['perfis'] as Map?)?['nome'] as String?) ?? 'Membro';
+                  final isSpoiler = c['contem_spoiler'] == true;
+                  return Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 6),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.06),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      isSpoiler
+                          ? '$autor: [Spoiler oculto]'
+                          : '$autor: ${c['texto']}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style:
+                          const TextStyle(color: Colors.white, fontSize: 12),
+                    ),
+                  );
+                }),
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _ctrl,
+                style: const TextStyle(color: Colors.white, fontSize: 13),
+                decoration: InputDecoration(
+                  hintText: 'Comentar este capítulo...',
+                  hintStyle: const TextStyle(color: Colors.white54),
+                  isDense: true,
+                  filled: true,
+                  fillColor: Colors.white.withValues(alpha: 0.08),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            IconButton.filled(
+              onPressed: _sending ? null : _sendQuickComment,
+              icon: const Icon(Icons.send_rounded, size: 18),
+            ),
+          ],
+        ),
+      ],
+    );
   }
 }
 
