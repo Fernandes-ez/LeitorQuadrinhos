@@ -24,7 +24,7 @@ function isImageName(filename: string): boolean {
 async function inflateRaw(data: Uint8Array): Promise<Uint8Array> {
   const ds = new DecompressionStream('deflate-raw');
   const writer = ds.writable.getWriter();
-  writer.write(data);
+  writer.write(new Uint8Array(data));
   writer.close();
   const out = await new Response(ds.readable).arrayBuffer();
   return new Uint8Array(out);
@@ -290,7 +290,7 @@ Deno.serve(async (req) => {
     headers.set('Content-Type', image.mime);
     headers.set('Cache-Control', 'private, max-age=604800');
 
-    return new Response(image.data, { status: 200, headers });
+    return new Response(new Uint8Array(image.data), { status: 200, headers });
   } catch {
     return new Response(null, { status: 404, headers: corsHeaders });
   }
