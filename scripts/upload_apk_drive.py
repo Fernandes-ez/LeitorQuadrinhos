@@ -12,6 +12,7 @@ import os
 import sys
 from pathlib import Path
 
+from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaFileUpload
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
@@ -19,6 +20,27 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 from drive_convert_comics import build_drive_service, list_children  # noqa: E402
+
+
+def _remove_old_apk(service, file_id: str, folder_id: str, name: str) -> None:
+    try:
+        service.files().update(
+            fileId=file_id,
+            body={"trashed": True},
+            supportsAllDrives=True,
+        ).execute()
+    except HttpError as exc:
+        if exc.resp.status == 403:
+            try:
+                service.files().update(
+                    fileId=file_id,
+                    removeParents=folder_id,
+                    supportsAllDrives=True,
+                ).execute()
+            except HttpError:
+                print(f"[AVISO] Sem permissão para remover APK antigo ({name}); mantendo na pasta.")
+        else:
+            raise
 
 
 def main() -> int:
@@ -46,11 +68,7 @@ def main() -> int:
     # Remove APKs antigos na pasta antes de subir o novo
     for item in list_children(service, folder_id):
         if item["name"].lower().endswith(".apk"):
-            service.files().update(
-                fileId=item["id"],
-                body={"trashed": True},
-                supportsAllDrives=True,
-            ).execute()
+            _remove_old_apk(service, item["id"], folder_id, item["name"])
 
     media = MediaFileUpload(
         str(args.apk_path),

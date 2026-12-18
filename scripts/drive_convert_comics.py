@@ -130,16 +130,27 @@ def upload_cbz(service, parent_id: str, cbz_path: Path) -> dict:
     )
 
 
-def remove_original(service, file_id: str, permanent: bool) -> None:
-    """Move o arquivo original para a lixeira (padrão) ou exclui permanentemente."""
+def remove_original(service, file_id: str, parent_id: str, permanent: bool) -> str:
+    """Move o arquivo original para a lixeira ou desvincula da pasta se não for o dono."""
     if permanent:
         service.files().delete(fileId=file_id, supportsAllDrives=True).execute()
-    else:
+        return "excluído"
+    try:
         service.files().update(
             fileId=file_id,
             body={"trashed": True},
             supportsAllDrives=True,
         ).execute()
+        return "movido para a lixeira"
+    except HttpError as exc:
+        if exc.resp.status == 403:
+            service.files().update(
+                fileId=file_id,
+                removeParents=parent_id,
+                supportsAllDrives=True,
+            ).execute()
+            return "removido da pasta"
+        raise
 
 
 def is_convertible(name: str) -> bool:
@@ -220,8 +231,9 @@ def process_folder(
                     raise RuntimeError("Upload retornou sem ID.")
 
                 if not keep_original:
-                    remove_original(service, item["id"], permanent=permanent_delete)
-                    action = "excluído" if permanent_delete else "movido para a lixeira"
+                    action = remove_original(
+                        service, item["id"], folder_id, permanent=permanent_delete
+                    )
                     print(f"[OK] {rel} -> {stem}.cbz (original {action})")
                 else:
                     print(f"[OK] {rel} -> {stem}.cbz (original mantido)")
