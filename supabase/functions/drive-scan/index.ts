@@ -237,13 +237,15 @@ async function enrichSagaFromComicInfo(
   accessToken: string,
   sagaRow: { id: string; sinopse?: string | null; autor?: string | null; tags?: string[] | null },
   firstComic?: DriveItem,
+  budget?: { remaining: number },
 ): Promise<void> {
-  if (!firstComic) return;
+  if (!firstComic || (budget && budget.remaining <= 0)) return;
   const needsSinopse = !(sagaRow.sinopse ?? '').trim();
   const needsAutor = !(sagaRow.autor ?? '').trim();
   const needsTags = !sagaRow.tags || sagaRow.tags.length === 0;
   if (!needsSinopse && !needsAutor && !needsTags) return;
 
+  if (budget) budget.remaining--;
   const info = await tryExtractComicInfo(accessToken, firstComic);
   if (!info) return;
 
@@ -389,6 +391,7 @@ Deno.serve(async (req) => {
       capitulos: 0,
       removidos: 0,
     };
+    const comicInfoBudget = { remaining: 5 };
 
     // Nível 1: Editoras
     const rootItems = await listFolderChildren(accessToken, rootFolderId);
@@ -485,6 +488,7 @@ Deno.serve(async (req) => {
             accessToken,
             sagaRow,
             cbzFiles[0]?.item,
+            comicInfoBudget,
           );
 
           const hasSubfolders = cbzFiles.some((c) => c.subLabel.length > 0);
@@ -603,6 +607,7 @@ Deno.serve(async (req) => {
             accessToken,
             directSagaRow,
             directComics[0],
+            comicInfoBudget,
           );
 
           const capRows = directComics.map((cbz, idx) => ({
@@ -670,6 +675,7 @@ Deno.serve(async (req) => {
             accessToken,
             sagaRow,
             cbzFiles[0]?.item,
+            comicInfoBudget,
           );
 
           const hasSubfolders = cbzFiles.some((c) => c.subLabel.length > 0);
