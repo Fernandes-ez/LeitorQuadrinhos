@@ -95,17 +95,19 @@ jobs:
 
       - name: Enviar APK para o Google Drive (opcional)
         id: drive_upload
-        if: secrets.APK_DRIVE_FOLDER_ID != '' && secrets.GOOGLE_SERVICE_ACCOUNT_JSON != ''
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           APK_DRIVE_FOLDER_ID: ${{ secrets.APK_DRIVE_FOLDER_ID }}
         run: |
+          if [ -z "$GOOGLE_SERVICE_ACCOUNT_JSON" ] || [ -z "$APK_DRIVE_FOLDER_ID" ]; then
+            echo "Secrets do Drive não configurados; upload pulado."
+            exit 0
+          fi
           pip install google-api-python-client google-auth
           python scripts/upload_apk_drive.py --skip-if-unconfigured \
             "app/build/app/outputs/flutter-apk/AlexandriaComics-${{ steps.ver.outputs.tag }}.apk"
 
       - name: Publicar aviso em app_versoes (opcional)
-        if: secrets.SUPABASE_SERVICE_ROLE_KEY != ''
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -113,6 +115,10 @@ jobs:
           APK_DRIVE_URL: ${{ secrets.APK_DRIVE_URL }}
           NOTES: ${{ inputs.notes }}
         run: |
+          if [ -z "$SERVICE_KEY" ]; then
+            echo "SUPABASE_SERVICE_ROLE_KEY não configurado; aviso pulado."
+            exit 0
+          fi
           DL_URL="${DRIVE_UPLOAD_URL:-$APK_DRIVE_URL}"
           if [ -z "$DL_URL" ]; then
             DL_URL="https://github.com/${{ github.repository }}/releases/download/${{ steps.ver.outputs.tag }}/AlexandriaComics-${{ steps.ver.outputs.tag }}.apk"
