@@ -618,6 +618,225 @@ class _AdminPageState extends State<AdminPage> {
     }
   }
 
+  Future<void> _showWeeklyPickDialog() async {
+    final sagasRaw = await _client
+        .from('sagas')
+        .select('id, titulo')
+        .order('titulo', ascending: true);
+    if (!mounted) return;
+    final sagas = (sagasRaw as List<dynamic>)
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+    if (sagas.isEmpty) return;
+
+    String selectedSagaId = sagas.first['id'] as String;
+    final titleCtrl = TextEditingController(text: 'Leitura da Semana');
+    final descCtrl = TextEditingController();
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Definir Leitura da Semana'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<String>(
+                initialValue: selectedSagaId,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Saga'),
+                items: sagas
+                    .map(
+                      (s) => DropdownMenuItem(
+                        value: s['id'] as String,
+                        child: Text(
+                          (s['titulo'] as String?) ?? 'Saga',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (v) {
+                  if (v != null) setDialogState(() => selectedSagaId = v);
+                },
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: titleCtrl,
+                decoration:
+                    const InputDecoration(labelText: 'Título do destaque'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: descCtrl,
+                decoration:
+                    const InputDecoration(labelText: 'Descrição (opcional)'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Salvar'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (ok != true || !mounted) return;
+    await _client
+        .from('clube_leitura_semana')
+        .update({'ativo': false}).eq('ativo', true);
+    await _client.from('clube_leitura_semana').insert({
+      'saga_id': selectedSagaId,
+      'titulo_destaque': titleCtrl.text.trim().isEmpty
+          ? 'Leitura da Semana'
+          : titleCtrl.text.trim(),
+      'descricao': descCtrl.text.trim(),
+      'ativo': true,
+      'criado_por': _client.auth.currentUser?.id,
+    });
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Leitura da Semana atualizada!')),
+      );
+    }
+  }
+
+  Future<void> _showCreateReadingOrderDialog() async {
+    final capsRaw = await _client
+        .from('capitulos')
+        .select('id, titulo, numero, sagas(titulo)')
+        .order('numero', ascending: true)
+        .limit(200);
+    if (!mounted) return;
+    final caps = (capsRaw as List<dynamic>)
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+
+    final titleCtrl = TextEditingController();
+    final descCtrl = TextEditingController();
+    final selectedCapIds = <String>[];
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Nova Ordem de Leitura'),
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: titleCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Nome do crossover / guia',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: descCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Descrição (opcional)',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Toque nos capítulos na ordem desejada:',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                SizedBox(
+                  height: 220,
+                  child: ListView.builder(
+                    itemCount: caps.length,
+                    itemBuilder: (_, i) {
+                      final c = caps[i];
+                      final id = c['id'] as String;
+                      final orderIdx = selectedCapIds.indexOf(id);
+                      final sagaTitle =
+                          ((c['sagas'] as Map?)?['titulo'] as String?) ?? '';
+                      return CheckboxListTile(
+                        dense: true,
+                        value: orderIdx >= 0,
+                        title: Text(
+                          '${orderIdx >= 0 ? '#${orderIdx + 1} ' : ''}$sagaTitle — ${(c['titulo'] as String?) ?? 'Cap. ${c['numero']}'}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        onChanged: (_) {
+                          setDialogState(() {
+                            if (orderIdx >= 0) {
+                              selectedCapIds.removeAt(orderIdx);
+                            } else {
+                              selectedCapIds.add(id);
+                            }
+                          });
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Criar'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (ok != true ||
+        titleCtrl.text.trim().isEmpty ||
+        selectedCapIds.isEmpty ||
+        !mounted) {
+      return;
+    }
+
+    final lista = await _client
+        .from('listas_tematicas')
+        .insert({
+          'titulo': titleCtrl.text.trim(),
+          'descricao': descCtrl.text.trim(),
+          'is_ordem_leitura': true,
+        })
+        .select('id')
+        .single();
+
+    await _client.from('listas_capitulos').insert(
+      List.generate(
+        selectedCapIds.length,
+        (idx) => {
+          'lista_id': lista['id'],
+          'capitulo_id': selectedCapIds[idx],
+          'ordem': idx + 1,
+        },
+      ),
+    );
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Ordem de leitura criada!')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -704,6 +923,40 @@ class _AdminPageState extends State<AdminPage> {
               trailing: FilledButton.tonal(
                 onPressed: _showCreateListDialog,
                 child: const Text('Criar'),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.format_list_numbered_rounded),
+              title: const Text(
+                'Ordem de Leitura (Crossover)',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              subtitle: const Text(
+                'Criar guia ordenado de capítulos entre sagas.',
+              ),
+              trailing: FilledButton.tonal(
+                onPressed: _showCreateReadingOrderDialog,
+                child: const Text('Criar'),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.auto_stories_rounded),
+              title: const Text(
+                'Leitura da Semana (Clube)',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              subtitle: const Text(
+                'Definir a saga em destaque na Home com progresso dos membros.',
+              ),
+              trailing: FilledButton.tonal(
+                onPressed: _showWeeklyPickDialog,
+                child: const Text('Definir'),
               ),
             ),
           ),

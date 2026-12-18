@@ -214,6 +214,29 @@ async function extractViaCentralDirectory(
   };
 }
 
+async function fetchDriveThumbnail(
+  accessToken: string,
+  fileId: string,
+): Promise<{ data: Uint8Array; mime: string } | null> {
+  const metaRes = await fetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=thumbnailLink&supportsAllDrives=true`,
+    { headers: { Authorization: `Bearer ${accessToken}` } },
+  );
+  if (!metaRes.ok) return null;
+  const meta = (await metaRes.json()) as { thumbnailLink?: string };
+  if (!meta.thumbnailLink) return null;
+
+  const thumbUrl = meta.thumbnailLink.replace(/=s\d+$/, '=s640');
+  const imgRes = await fetch(thumbUrl, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!imgRes.ok) return null;
+  return {
+    data: new Uint8Array(await imgRes.arrayBuffer()),
+    mime: imgRes.headers.get('Content-Type') ?? 'image/jpeg',
+  };
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -244,7 +267,7 @@ Deno.serve(async (req) => {
     const prefixRes = await fetchDriveRange(
       accessToken,
       fileId,
-      'bytes=0-1048575',
+      'bytes=0-524287',
     );
 
     let image = prefixRes ? await extractFromPrefix(prefixRes.bytes) : null;
@@ -255,6 +278,9 @@ Deno.serve(async (req) => {
         prefixRes?.totalSize ?? null,
       );
     }
+    if (!image) {
+      image = await fetchDriveThumbnail(accessToken, fileId);
+    }
 
     if (!image) {
       return new Response(null, { status: 404, headers: corsHeaders });
@@ -262,7 +288,7 @@ Deno.serve(async (req) => {
 
     const headers = new Headers(corsHeaders);
     headers.set('Content-Type', image.mime);
-    headers.set('Cache-Control', 'public, max-age=86400');
+    headers.set('Cache-Control', 'private, max-age=604800');
 
     return new Response(image.data, { status: 200, headers });
   } catch {

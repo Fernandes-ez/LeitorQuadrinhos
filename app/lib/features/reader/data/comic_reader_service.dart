@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import 'package:archive/archive.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -35,27 +37,52 @@ class PdfComic extends LoadedComic {
 }
 
 /// Decodifica o índice do ZIP e extrai páginas individuais sob demanda
-/// (com pré-aquecimento das próximas páginas).
+/// com cache LRU limitado em memória e pré-aquecimento das próximas páginas.
 class LazyCbzBook {
-  LazyCbzBook._(this._entries);
+  LazyCbzBook._(this._entries) : maxCachedPages = defaultMaxCachedPages;
 
+  @visibleForTesting
+  LazyCbzBook.fromEntries(
+    this._entries, {
+    this.maxCachedPages = defaultMaxCachedPages,
+  });
+
+  static const int defaultMaxCachedPages = 16;
+
+  final int maxCachedPages;
   final List<ArchiveFile> _entries;
-  final Map<int, Uint8List> _pageCache = {};
+  final LinkedHashMap<int, Uint8List> _pageCache = LinkedHashMap();
 
   int get pageCount => _entries.length;
 
-  Uint8List? getCachedPage(int index) => _pageCache[index];
+  @visibleForTesting
+  int get cachedPageCount => _pageCache.length;
+
+  @visibleForTesting
+  bool isPageCached(int index) => _pageCache.containsKey(index);
+
+  Uint8List? getCachedPage(int index) {
+    final cached = _pageCache.remove(index);
+    if (cached != null) {
+      _pageCache[index] = cached;
+    }
+    return cached;
+  }
 
   Uint8List getPageSync(int index) {
-    final cached = _pageCache[index];
+    final cached = getCachedPage(index);
     if (cached != null) return cached;
+
     final bytes = Uint8List.fromList(_entries[index].content as List<int>);
+    while (_pageCache.length >= maxCachedPages && _pageCache.isNotEmpty) {
+      _pageCache.remove(_pageCache.keys.first);
+    }
     _pageCache[index] = bytes;
     return bytes;
   }
 
   Future<Uint8List> getPage(int index) async {
-    final cached = _pageCache[index];
+    final cached = getCachedPage(index);
     if (cached != null) {
       prewarmAround(index);
       return cached;

@@ -35,12 +35,20 @@ Deno.serve(async (req) => {
     }
 
     const accessToken = await getGoogleAccessToken(getServiceAccount());
+    const driveHeaders: Record<string, string> = {
+      Authorization: `Bearer ${accessToken}`,
+    };
+    const rangeHeader = req.headers.get('Range');
+    if (rangeHeader) {
+      driveHeaders['Range'] = rangeHeader;
+    }
+
     const driveRes = await fetch(
       `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`,
-      { headers: { Authorization: `Bearer ${accessToken}` } },
+      { headers: driveHeaders },
     );
 
-    if (!driveRes.ok) {
+    if (!driveRes.ok && driveRes.status !== 206) {
       const errText = await driveRes.text();
       return new Response(
         JSON.stringify({ error: `Drive API: ${driveRes.status} ${errText}` }),
@@ -56,10 +64,13 @@ Deno.serve(async (req) => {
       'Content-Type',
       driveRes.headers.get('Content-Type') ?? 'application/octet-stream',
     );
-    const contentLength = driveRes.headers.get('Content-Length');
-    if (contentLength) headers.set('Content-Length', contentLength);
+    headers.set('Cache-Control', 'private, max-age=86400');
+    for (const h of ['Content-Length', 'Content-Range', 'Accept-Ranges', 'ETag']) {
+      const val = driveRes.headers.get(h);
+      if (val) headers.set(h, val);
+    }
 
-    return new Response(driveRes.body, { status: 200, headers });
+    return new Response(driveRes.body, { status: driveRes.status, headers });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return new Response(JSON.stringify({ error: message }), {

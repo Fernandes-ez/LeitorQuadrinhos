@@ -19,6 +19,7 @@ class SagasPage extends StatefulWidget {
 
 class _SagasPageState extends State<SagasPage> {
   late Future<List<Map<String, dynamic>>> _sagasFuture;
+  String _query = '';
 
   @override
   void initState() {
@@ -65,18 +66,43 @@ class _SagasPageState extends State<SagasPage> {
               child: Text('Nenhuma saga encontrada para este personagem.'),
             );
           }
+          final filtered = _query.trim().isEmpty
+              ? sagas
+              : sagas
+                  .where((s) => ((s['titulo'] as String?) ?? '')
+                      .toLowerCase()
+                      .contains(_query.trim().toLowerCase()))
+                  .toList();
 
-          return GridView.builder(
-            padding: const EdgeInsets.all(16),
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 190,
-              mainAxisSpacing: 12,
-              crossAxisSpacing: 12,
-              childAspectRatio: 0.68,
-            ),
-            itemCount: sagas.length,
-            itemBuilder: (context, index) {
-              final saga = sagas[index];
+          return Column(
+            children: [
+              if (sagas.length > 4)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                  child: TextField(
+                    decoration: InputDecoration(
+                      hintText: 'Filtrar sagas...',
+                      prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                      isDense: true,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onChanged: (v) => setState(() => _query = v),
+                  ),
+                ),
+              Expanded(
+                child: GridView.builder(
+                  padding: const EdgeInsets.all(16),
+                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: 190,
+                    mainAxisSpacing: 12,
+                    crossAxisSpacing: 12,
+                    childAspectRatio: 0.68,
+                  ),
+                  itemCount: filtered.length,
+                  itemBuilder: (context, index) {
+                    final saga = filtered[index];
               final capsCount =
                   ((saga['capitulos'] as List<dynamic>?) ?? const []).length;
               return Card(
@@ -144,6 +170,9 @@ class _SagasPageState extends State<SagasPage> {
                 ),
               );
             },
+              ),
+              ),
+            ],
           );
         },
       ),

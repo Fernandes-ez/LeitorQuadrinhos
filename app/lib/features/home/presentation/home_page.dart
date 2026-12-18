@@ -10,6 +10,7 @@ import '../../admin/presentation/admin_page.dart';
 import '../../auth/data/device_service.dart';
 import '../../catalog/presentation/favoritos_page.dart';
 import '../../catalog/presentation/personagens_page.dart';
+import '../../catalog/presentation/reading_order_page.dart';
 import '../../catalog/presentation/saga_detail_page.dart';
 import '../../chat/presentation/chat_groups_page.dart';
 import '../../notifications/presentation/notifications_page.dart';
@@ -40,6 +41,7 @@ class _HomePageState extends State<HomePage> {
   late Future<List<Map<String, dynamic>>> _mangaSagasFuture;
   late Future<List<Map<String, dynamic>>> _recomendacoesFuture;
   late Future<List<Map<String, dynamic>>> _listasFuture;
+  late Future<Map<String, dynamic>?> _weeklyPickFuture;
   late Future<Map<String, dynamic>?> _continueReadingFuture;
   late Future<List<String>> _tagsFuture;
   bool _hideContinueBanner = false;
@@ -58,6 +60,7 @@ class _HomePageState extends State<HomePage> {
     _mangaSagasFuture = _loadMangaSagas();
     _recomendacoesFuture = _loadRecomendacoes();
     _listasFuture = _loadListasTematicas();
+    _weeklyPickFuture = _loadWeeklyPick();
     _continueReadingFuture = _loadLastReading();
     _tagsFuture = _loadTags();
     _loadUnreadNotifications();
@@ -209,11 +212,37 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  Future<Map<String, dynamic>?> _loadWeeklyPick() async {
+    try {
+      final pick = await _client
+          .from('clube_leitura_semana')
+          .select('*, sagas(*, capitulos(drive_file_id))')
+          .eq('ativo', true)
+          .order('criado_em', ascending: false)
+          .limit(1)
+          .maybeSingle();
+      if (pick == null || pick['sagas'] == null) return null;
+
+      final progress = await _client.rpc(
+        'progresso_leitura_semana',
+        params: {'p_saga_id': pick['saga_id']},
+      );
+      return {
+        ...Map<String, dynamic>.from(pick),
+        'progresso_membros': (progress as List<dynamic>)
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList(),
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<List<Map<String, dynamic>>> _loadListasTematicas() async {
     try {
       final rows = await _client
           .from('listas_tematicas')
-          .select('*, listas_sagas(sagas(*, capitulos(drive_file_id)))')
+          .select('*, listas_sagas(sagas(*, capitulos(drive_file_id))), listas_capitulos(count)')
           .order('ordem', ascending: true)
           .order('criado_em', ascending: false);
       return (rows as List<dynamic>)
@@ -784,6 +813,156 @@ class _HomePageState extends State<HomePage> {
               },
             ),
             if (!isManga)
+              FutureBuilder<Map<String, dynamic>?>(
+                future: _weeklyPickFuture,
+                builder: (context, snapshot) {
+                  final data = snapshot.data;
+                  if (data == null) return const SizedBox.shrink();
+                  final saga = Map<String, dynamic>.from(data['sagas'] as Map);
+                  final members = (data['progresso_membros']
+                          as List<Map<String, dynamic>>?) ??
+                      const [];
+                  final tituloDestaque =
+                      (data['titulo_destaque'] as String?) ??
+                          'Leitura da Semana';
+                  final desc = (data['descricao'] as String?) ?? '';
+
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 24),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: AppTheme.surfaceCard,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: theme.colorScheme.primary.withValues(alpha: 0.4),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Icons.auto_stories_rounded,
+                                size: 18, color: theme.colorScheme.primary),
+                            const SizedBox(width: 8),
+                            Text(
+                              tituloDestaque,
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.bold,
+                                color: theme.colorScheme.primary,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        InkWell(
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => SagaDetailPage(saga: saga),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 58,
+                                height: 84,
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: SmartCover(
+                                    imageDriveId:
+                                        saga['capa_drive_id'] as String?,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      (saga['titulo'] as String?) ?? 'Saga',
+                                      style: theme.textTheme.titleMedium
+                                          ?.copyWith(
+                                              fontWeight: FontWeight.bold),
+                                    ),
+                                    if (desc.isNotEmpty) ...[
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        desc,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: AppTheme.textMuted,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                              const Icon(Icons.chevron_right_rounded),
+                            ],
+                          ),
+                        ),
+                        if (members.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          const Text(
+                            'Progresso do clube',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: AppTheme.textMuted,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          ...members.take(5).map((m) {
+                            final done =
+                                (m['capitulos_concluidos'] as num?)?.toInt() ??
+                                    0;
+                            final total =
+                                (m['total_capitulos'] as num?)?.toInt() ?? 1;
+                            final pct = total > 0 ? done / total : 0.0;
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: Row(
+                                children: [
+                                  SizedBox(
+                                    width: 90,
+                                    child: Text(
+                                      (m['nome'] as String?) ?? 'Membro',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 12),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: ClipRRect(
+                                      borderRadius: BorderRadius.circular(4),
+                                      child: LinearProgressIndicator(
+                                        value: pct,
+                                        minHeight: 6,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    '$done/$total',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      color: AppTheme.textMuted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }),
+                        ],
+                      ],
+                    ),
+                  );
+                },
+              ),
+            if (!isManga)
               FutureBuilder<List<Map<String, dynamic>>>(
                 future: _listasFuture,
                 builder: (context, snapshot) {
@@ -792,6 +971,7 @@ class _HomePageState extends State<HomePage> {
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: listas.map((lista) {
+                      final isReadingOrder = lista['is_ordem_leitura'] == true;
                       final links =
                           (lista['listas_sagas'] as List<dynamic>?) ?? const [];
                       final sagas = links
@@ -799,7 +979,17 @@ class _HomePageState extends State<HomePage> {
                           .whereType<Map>()
                           .map((s) => Map<String, dynamic>.from(s))
                           .toList();
-                      if (sagas.isEmpty) return const SizedBox.shrink();
+                      final capCountList =
+                          (lista['listas_capitulos'] as List<dynamic>?) ??
+                              const [];
+                      final capCount = capCountList.isNotEmpty
+                          ? ((capCountList.first as Map)['count'] as num?)
+                                  ?.toInt() ??
+                              0
+                          : 0;
+                      if (sagas.isEmpty && (!isReadingOrder || capCount == 0)) {
+                        return const SizedBox.shrink();
+                      }
                       final desc = (lista['descricao'] as String?) ?? '';
 
                       return Padding(
@@ -807,12 +997,33 @@ class _HomePageState extends State<HomePage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              (lista['titulo'] as String?) ?? 'Lista',
-                              style: theme.textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: -0.2,
-                              ),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    (lista['titulo'] as String?) ?? 'Lista',
+                                    style:
+                                        theme.textTheme.titleMedium?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: -0.2,
+                                    ),
+                                  ),
+                                ),
+                                if (isReadingOrder)
+                                  TextButton.icon(
+                                    onPressed: () =>
+                                        Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) =>
+                                            ReadingOrderPage(lista: lista),
+                                      ),
+                                    ),
+                                    icon: const Icon(
+                                        Icons.format_list_numbered_rounded,
+                                        size: 16),
+                                    label: Text('Guia ($capCount cap.)'),
+                                  ),
+                              ],
                             ),
                             if (desc.isNotEmpty) ...[
                               const SizedBox(height: 2),
@@ -824,9 +1035,10 @@ class _HomePageState extends State<HomePage> {
                                 ),
                               ),
                             ],
-                            const SizedBox(height: 12),
-                            SizedBox(
-                              height: 200,
+                            if (sagas.isNotEmpty) ...[
+                              const SizedBox(height: 12),
+                              SizedBox(
+                                height: 200,
                               child: ListView.separated(
                                 scrollDirection: Axis.horizontal,
                                 itemCount: sagas.length,
@@ -892,6 +1104,7 @@ class _HomePageState extends State<HomePage> {
                                 },
                               ),
                             ),
+                            ],
                           ],
                         ),
                       );

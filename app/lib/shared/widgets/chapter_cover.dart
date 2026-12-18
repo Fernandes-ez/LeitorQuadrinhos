@@ -6,9 +6,13 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/config/app_config.dart';
+import '../services/cover_cache_stub.dart'
+    if (dart.library.io) '../services/cover_cache_io.dart' as cover_cache;
+import '../services/cover_fetch_queue.dart';
+import 'cover_skeleton.dart';
 
 /// Exibe a capa extraída da 1ª página de um capítulo .cbz/.zip via `drive-cover`,
-/// com cache em memória e fila de concorrência para não saturar a rede.
+/// com cache em memória + disco e fila de concorrência para não saturar a rede.
 class ChapterCover extends StatefulWidget {
   const ChapterCover({
     super.key,
@@ -21,59 +25,45 @@ class ChapterCover extends StatefulWidget {
 
   static final Dio _dio = Dio();
   static final Map<String, Future<Uint8List?>> _cache = {};
-  static const int _maxConcurrent = 3;
-  static int _activeRequests = 0;
-  static final List<Completer<void>> _waitQueue = [];
-
-  static Future<void> _acquireSlot() async {
-    if (_activeRequests < _maxConcurrent) {
-      _activeRequests++;
-      return;
-    }
-    final completer = Completer<void>();
-    _waitQueue.add(completer);
-    await completer.future;
-  }
-
-  static void _releaseSlot() {
-    if (_waitQueue.isNotEmpty) {
-      _waitQueue.removeAt(0).complete();
-    } else {
-      _activeRequests = (_activeRequests - 1).clamp(0, _maxConcurrent);
-    }
-  }
 
   static Future<Uint8List?> _fetchCover(String fileId) {
     return _cache.putIfAbsent(fileId, () async {
-      final token = Supabase.instance.client.auth.currentSession?.accessToken;
-      if (token == null || !AppConfig.hasSupabaseConfig) return null;
+      final cached = await cover_cache.readCachedCover('cov_$fileId');
+      if (cached != null) return cached;
 
-      await _acquireSlot();
-      try {
-        final url =
-            '${AppConfig.supabaseUrl}/functions/v1/drive-cover?fileId=${Uri.encodeComponent(fileId)}';
-        final response = await _dio.get<List<int>>(
-          url,
-          options: Options(
-            responseType: ResponseType.bytes,
-            headers: {
-              'Authorization': 'Bearer $token',
-              'apikey': AppConfig.supabaseAnonKey,
-            },
-          ),
-        );
-        final data = response.data;
-        if (data == null || data.isEmpty) {
+      final token = Supabase.instance.client.auth.currentSession?.accessToken;
+      if (token == null || !AppConfig.hasSupabaseConfig) {
+        _cache.remove(fileId);
+        return null;
+      }
+
+      return CoverFetchQueue.run(() async {
+        try {
+          final url =
+              '${AppConfig.supabaseUrl}/functions/v1/drive-cover?fileId=${Uri.encodeComponent(fileId)}';
+          final response = await _dio.get<List<int>>(
+            url,
+            options: Options(
+              responseType: ResponseType.bytes,
+              headers: {
+                'Authorization': 'Bearer $token',
+                'apikey': AppConfig.supabaseAnonKey,
+              },
+            ),
+          );
+          final data = response.data;
+          if (data == null || data.isEmpty) {
+            _cache.remove(fileId);
+            return null;
+          }
+          final bytes = Uint8List.fromList(data);
+          unawaited(cover_cache.writeCachedCover('cov_$fileId', bytes));
+          return bytes;
+        } catch (_) {
           _cache.remove(fileId);
           return null;
         }
-        return Uint8List.fromList(data);
-      } catch (_) {
-        _cache.remove(fileId);
-        return null;
-      } finally {
-        _releaseSlot();
-      }
+      });
     });
   }
 
@@ -113,9 +103,17 @@ class _ChapterCoverState extends State<ChapterCover> {
     return FutureBuilder<Uint8List?>(
       future: _future,
       builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return CoverSkeleton(label: '${widget.numero ?? ''}');
+        }
         final bytes = snapshot.data;
         if (bytes == null) return fallback;
-        return Image.memory(bytes, fit: BoxFit.cover, gaplessPlayback: true);
+        return Image.memory(
+          bytes,
+          fit: BoxFit.cover,
+          cacheWidth: 480,
+          gaplessPlayback: true,
+        );
       },
     );
   }

@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../shared/widgets/smart_cover.dart';
 import '../../catalog/presentation/saga_detail_page.dart';
+import '../../reader/presentation/reader_page.dart';
 import '../../profile/presentation/public_profile_page.dart';
 import 'chat_groups_page.dart';
 
@@ -818,6 +819,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                                     saga: saga ??
                                         (cap?['sagas'] as Map<String, dynamic>?),
                                     capitulo: cap,
+                                    pagina: (msg['pagina'] as num?)?.toInt(),
                                   ),
                                 if ((msg['texto'] as String?)?.isNotEmpty ==
                                     true)
@@ -1029,23 +1031,40 @@ class _SharedWorkCard extends StatelessWidget {
   const _SharedWorkCard({
     required this.saga,
     this.capitulo,
+    this.pagina,
   });
 
   final Map<String, dynamic>? saga;
   final Map<String, dynamic>? capitulo;
+  final int? pagina;
 
   @override
   Widget build(BuildContext context) {
     if (saga == null) return const SizedBox.shrink();
     final titulo = (saga!['titulo'] as String?) ?? 'Saga';
     final subtitulo = capitulo != null
-        ? 'Capítulo #${capitulo!['numero']}'
+        ? (pagina != null
+            ? 'Capítulo #${capitulo!['numero']} • Pág. $pagina'
+            : 'Capítulo #${capitulo!['numero']}')
         : ((saga!['autor'] as String?) ?? 'Abrir saga');
 
     return InkWell(
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => SagaDetailPage(saga: saga!)),
-      ),
+      onTap: () {
+        if (capitulo != null && pagina != null) {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => ReaderPage(
+                capitulo: capitulo!,
+                initialPage: pagina,
+              ),
+            ),
+          );
+          return;
+        }
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => SagaDetailPage(saga: saga!)),
+        );
+      },
       borderRadius: BorderRadius.circular(10),
       child: Container(
         margin: const EdgeInsets.only(bottom: 6),

@@ -11,6 +11,7 @@ Future<void> showChapterCommentsSheet(
   BuildContext context, {
   required String capituloId,
   required String capituloTitulo,
+  bool allowSpoilers = true,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -22,6 +23,7 @@ Future<void> showChapterCommentsSheet(
     builder: (_) => _ChapterCommentsSheet(
       capituloId: capituloId,
       capituloTitulo: capituloTitulo,
+      allowSpoilers: allowSpoilers,
     ),
   );
 }
@@ -30,10 +32,12 @@ class _ChapterCommentsSheet extends StatefulWidget {
   const _ChapterCommentsSheet({
     required this.capituloId,
     required this.capituloTitulo,
+    this.allowSpoilers = true,
   });
 
   final String capituloId;
   final String capituloTitulo;
+  final bool allowSpoilers;
 
   @override
   State<_ChapterCommentsSheet> createState() => _ChapterCommentsSheetState();
@@ -50,10 +54,12 @@ class _ChapterCommentsSheetState extends State<_ChapterCommentsSheet> {
   String? _replyToAuthor;
   bool _hasSpoiler = false;
   bool _sending = false;
+  bool _revealedChapter = false;
 
   @override
   void initState() {
     super.initState();
+    _revealedChapter = widget.allowSpoilers;
     _commentsFuture = _loadComments();
   }
 
@@ -550,6 +556,40 @@ class _ChapterCommentsSheetState extends State<_ChapterCommentsSheet> {
                         child: Text(
                           'Nenhum comentário ainda. Seja o primeiro!',
                           style: TextStyle(color: AppTheme.textMuted),
+                        ),
+                      );
+                    }
+
+                    if (!_revealedChapter) {
+                      return Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.visibility_off_outlined,
+                                  size: 40, color: AppTheme.textMuted),
+                              const SizedBox(height: 12),
+                              Text(
+                                '${all.length} comentário(s) oculto(s) para evitar spoilers.',
+                                textAlign: TextAlign.center,
+                                style: theme.textTheme.titleSmall,
+                              ),
+                              const SizedBox(height: 6),
+                              const Text(
+                                'Você ainda não concluiu este capítulo.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: AppTheme.textMuted),
+                              ),
+                              const SizedBox(height: 14),
+                              OutlinedButton.icon(
+                                onPressed: () =>
+                                    setState(() => _revealedChapter = true),
+                                icon: const Icon(Icons.visibility_outlined),
+                                label: const Text('Revelar comentários'),
+                              ),
+                            ],
+                          ),
                         ),
                       );
                     }

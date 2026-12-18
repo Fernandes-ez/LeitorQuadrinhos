@@ -20,6 +20,7 @@ class PersonagensPage extends StatefulWidget {
 
 class _PersonagensPageState extends State<PersonagensPage> {
   late Future<List<Map<String, dynamic>>> _personagensFuture;
+  String _query = '';
 
   @override
   void initState() {
@@ -87,18 +88,43 @@ class _PersonagensPageState extends State<PersonagensPage> {
               ),
             );
           }
+          final filtered = _query.trim().isEmpty
+              ? personagens
+              : personagens
+                  .where((p) => ((p['nome'] as String?) ?? '')
+                      .toLowerCase()
+                      .contains(_query.trim().toLowerCase()))
+                  .toList();
 
-          return GridView.builder(
-            padding: const EdgeInsets.all(16),
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 190,
-              mainAxisSpacing: 12,
-              crossAxisSpacing: 12,
-              childAspectRatio: 0.70,
-            ),
-            itemCount: personagens.length,
-            itemBuilder: (context, index) {
-              final personagem = personagens[index];
+          return Column(
+            children: [
+              if (personagens.length > 4)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                  child: TextField(
+                    decoration: InputDecoration(
+                      hintText: 'Filtrar personagens...',
+                      prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                      isDense: true,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onChanged: (v) => setState(() => _query = v),
+                  ),
+                ),
+              Expanded(
+                child: GridView.builder(
+                  padding: const EdgeInsets.all(16),
+                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: 190,
+                    mainAxisSpacing: 12,
+                    crossAxisSpacing: 12,
+                    childAspectRatio: 0.70,
+                  ),
+                  itemCount: filtered.length,
+                  itemBuilder: (context, index) {
+                    final personagem = filtered[index];
               final cover = _resolveCover(personagem);
               final sagas = (personagem['sagas'] as List<dynamic>?) ?? const [];
               final sagasCount = sagas.length;
@@ -177,6 +203,9 @@ class _PersonagensPageState extends State<PersonagensPage> {
                 ),
               );
             },
+              ),
+              ),
+            ],
           );
         },
       ),

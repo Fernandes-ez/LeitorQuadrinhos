@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -29,6 +30,7 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
   Map<String, Map<String, dynamic>> _historico = {};
   final Map<String, double> _downloadProgress = {};
   final Set<String> _downloadedIds = {};
+  bool _downloadingAll = false;
   int? _nota;
   bool _favorito = false;
   bool _isAdmin = false;
@@ -297,6 +299,21 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
     }
   }
 
+  Future<void> _downloadAllChapters(List<Map<String, dynamic>> caps) async {
+    if (_downloadingAll) return;
+    setState(() => _downloadingAll = true);
+    try {
+      for (final cap in caps) {
+        if (!mounted) break;
+        final id = cap['id'] as String?;
+        if (id == null || _downloadedIds.contains(id)) continue;
+        await _downloadChapter(cap);
+      }
+    } finally {
+      if (mounted) setState(() => _downloadingAll = false);
+    }
+  }
+
   Future<void> _loadHistorico(List<String> capituloIds) async {
     final userId = _client.auth.currentUser?.id;
     if (userId == null || capituloIds.isEmpty) return;
@@ -437,9 +454,12 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
             ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 920),
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -540,6 +560,56 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
             const SizedBox(height: 16),
             Text(sinopse, style: theme.textTheme.bodyMedium),
           ],
+          FutureBuilder<List<Map<String, dynamic>>>(
+            future: _capitulosFuture,
+            builder: (context, snap) {
+              final caps = snap.data ?? const [];
+              if (caps.isEmpty) return const SizedBox.shrink();
+              Map<String, dynamic>? targetCap;
+              var hasStarted = false;
+              for (final c in caps) {
+                final h = _historico[c['id']];
+                if (h != null && h['concluido'] != true) {
+                  targetCap = c;
+                  hasStarted = true;
+                  break;
+                }
+                if (h == null && targetCap == null) {
+                  targetCap = c;
+                }
+              }
+              targetCap ??= caps.first;
+              final targetIdx = caps.indexOf(targetCap);
+              final nextCap = targetIdx + 1 < caps.length
+                  ? caps[targetIdx + 1]
+                  : null;
+              return Padding(
+                padding: const EdgeInsets.only(top: 16),
+                child: FilledButton.icon(
+                  onPressed: () async {
+                    await Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => ReaderPage(
+                          capitulo: targetCap!,
+                          nextCapitulo: nextCap,
+                        ),
+                      ),
+                    );
+                    _loadHistorico(
+                      caps.map((c) => c['id'] as String).toList(),
+                    );
+                    _loadDownloadedStatus(caps);
+                  },
+                  icon: const Icon(Icons.play_arrow_rounded),
+                  label: Text(
+                    hasStarted
+                        ? 'Continuar Cap. #${targetCap['numero']}'
+                        : 'Começar a ler (Cap. #${targetCap['numero']})',
+                  ),
+                ),
+              );
+            },
+          ),
           const SizedBox(height: 24),
           Text(
             'Capítulos / Edições',
@@ -569,9 +639,40 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
               }
 
               String? lastGroup;
+              final allDownloaded = !kIsWeb &&
+                  capitulos.every((c) => _downloadedIds.contains(c['id']));
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: List.generate(capitulos.length, (idx) {
+                children: [
+                  if (!kIsWeb)
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(
+                        onPressed: (_downloadingAll || allDownloaded)
+                            ? null
+                            : () => _downloadAllChapters(capitulos),
+                        icon: _downloadingAll
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : Icon(
+                                allDownloaded
+                                    ? Icons.download_done_rounded
+                                    : Icons.download_for_offline_outlined,
+                                size: 18,
+                              ),
+                        label: Text(
+                          allDownloaded
+                              ? 'Saga offline'
+                              : _downloadingAll
+                                  ? 'Baixando saga...'
+                                  : 'Baixar saga',
+                        ),
+                      ),
+                    ),
+                  ...List.generate(capitulos.length, (idx) {
                   final cap = capitulos[idx];
                   final nextCap =
                       idx + 1 < capitulos.length ? capitulos[idx + 1] : null;
@@ -630,6 +731,7 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
                               capituloId: capId,
                               capituloTitulo:
                                   (cap['titulo'] as String?) ?? 'Capítulo',
+                              allowSpoilers: prog?['concluido'] == true,
                             ),
                           ),
                           if (dlProgress != null)
@@ -709,10 +811,13 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
                     ],
                   );
                 }),
+                ],
               );
             },
           ),
         ],
+          ),
+        ),
       ),
     );
   }
