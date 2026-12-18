@@ -39,7 +39,7 @@ jobs:
             echo "[AVISO] SUPABASE_DB_PASSWORD não configurado; migrations SQL puladas."
           fi
 
-          supabase functions deploy drive-scan --no-verify-jwt
-          supabase functions deploy drive-cover --no-verify-jwt
-          supabase functions deploy drive-file --no-verify-jwt
-          supabase functions deploy admin-create-user --no-verify-jwt
+          supabase functions deploy drive-scan --no-verify-jwt --yes
+          supabase functions deploy drive-cover --no-verify-jwt --yes
+          supabase functions deploy drive-file --no-verify-jwt --yes
+          supabase functions deploy admin-create-user --no-verify-jwt --yes
