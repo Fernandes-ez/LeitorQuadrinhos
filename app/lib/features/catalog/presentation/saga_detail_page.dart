@@ -60,10 +60,10 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
     try {
       final row = await _client
           .from('perfis')
-          .select('role')
+          .select('is_admin')
           .eq('id', userId)
           .maybeSingle();
-      if (mounted && row?['role'] == 'admin') {
+      if (mounted && row?['is_admin'] == true) {
         setState(() => _isAdmin = true);
       }
     } catch (_) {}

@@ -73,7 +73,7 @@ class _FeedPageState extends State<FeedPage> {
     final rows = await _client
         .from('feed_posts')
         .select(
-          '*, perfis(nome, avatar_url), sagas(*, capitulos(drive_file_id)), capitulos(*)',
+          '*, perfis!feed_posts_usuario_id_fkey(nome, avatar_url), sagas(*, capitulos(drive_file_id)), capitulos(*)',
         )
         .order('criado_em', ascending: false)
         .limit(60);
