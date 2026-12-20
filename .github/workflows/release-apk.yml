@@ -127,6 +127,9 @@ jobs:
           import json, os, sys, urllib.request
           supa_url = os.environ["SUPABASE_URL"].strip().rstrip("/")
           key = os.environ["SERVICE_KEY"].strip()
+          if key.startswith("{"):
+              key = json.loads(key)["SUPABASE_SERVICE_ROLE_KEY"].strip()
+          key = "".join(key.splitlines()).strip()
           body = json.dumps({
               "plataforma": "android",
               "versao": sys.argv[1],
