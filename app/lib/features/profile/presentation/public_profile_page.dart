@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../shared/widgets/chapter_cover.dart';
 import '../../../shared/widgets/smart_cover.dart';
+import '../../../shared/widgets/user_avatar.dart';
 import '../../catalog/presentation/saga_detail_page.dart';
 import '../../chat/presentation/chat_groups_page.dart';
 import '../../reader/presentation/reader_page.dart';
@@ -58,7 +59,7 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
     final results = await Future.wait<dynamic>([
       _client
           .from('perfis')
-          .select('id, nome, is_admin')
+          .select('id, nome, is_admin, avatar_url')
           .eq('id', widget.userId)
           .maybeSingle(),
       _client
@@ -115,6 +116,7 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
 
     return _PublicProfileData(
       nome: (perfil?['nome'] as String?) ?? widget.initialName ?? 'Membro',
+      avatarUrl: perfil?['avatar_url'] as String?,
       isAdmin: (perfil?['is_admin'] as bool?) ?? false,
       followersCount: followers.length,
       followingCount: following.length,
@@ -197,15 +199,10 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
                       padding: const EdgeInsets.all(16),
                       child: Row(
                         children: [
-                          CircleAvatar(
+                          UserAvatar(
+                            name: data.nome,
+                            avatarUrl: data.avatarUrl,
                             radius: 28,
-                            backgroundColor: theme.colorScheme.primaryContainer,
-                            child: Text(
-                              data.nome.isNotEmpty
-                                  ? data.nome[0].toUpperCase()
-                                  : 'M',
-                              style: theme.textTheme.headlineSmall,
-                            ),
                           ),
                           const SizedBox(width: 14),
                           Expanded(
@@ -550,6 +547,7 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
 class _PublicProfileData {
   const _PublicProfileData({
     required this.nome,
+    this.avatarUrl,
     required this.isAdmin,
     required this.followersCount,
     required this.followingCount,
@@ -560,6 +558,7 @@ class _PublicProfileData {
   });
 
   final String nome;
+  final String? avatarUrl;
   final bool isAdmin;
   final int followersCount;
   final int followingCount;

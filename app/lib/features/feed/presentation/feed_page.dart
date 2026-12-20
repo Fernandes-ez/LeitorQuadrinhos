@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../shared/widgets/smart_cover.dart';
+import '../../../shared/widgets/user_avatar.dart';
 import '../../catalog/presentation/saga_detail_page.dart';
 import '../../profile/presentation/public_profile_page.dart';
 import '../../reader/presentation/reader_page.dart';
@@ -55,7 +56,7 @@ class _FeedPageState extends State<FeedPage> {
     final rows = await _client
         .from('feed_posts')
         .select(
-          '*, perfis(nome), sagas(*, capitulos(drive_file_id)), capitulos(*)',
+          '*, perfis(nome, avatar_url), sagas(*, capitulos(drive_file_id)), capitulos(*)',
         )
         .order('criado_em', ascending: false)
         .limit(60);
@@ -682,20 +683,11 @@ class _FeedPageState extends State<FeedPage> {
                           children: [
                             Row(
                               children: [
-                                CircleAvatar(
+                                UserAvatar(
+                                  name: nome,
+                                  avatarUrl: (p['perfis'] as Map?)?['avatar_url']
+                                      as String?,
                                   radius: 16,
-                                  backgroundColor:
-                                      theme.colorScheme.primaryContainer,
-                                  child: Text(
-                                    nome.isNotEmpty
-                                        ? nome[0].toUpperCase()
-                                        : 'M',
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.bold,
-                                      color: theme.colorScheme.primary,
-                                    ),
-                                  ),
                                 ),
                                 const SizedBox(width: 10),
                                 Expanded(

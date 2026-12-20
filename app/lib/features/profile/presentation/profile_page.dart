@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../shared/widgets/features_onboarding_sheet.dart';
+import '../../../shared/widgets/user_avatar.dart';
 import '../../auth/data/device_service.dart';
 import '../../catalog/presentation/member_lists_page.dart';
 import '../../reader/presentation/downloads_page.dart';
@@ -38,11 +40,75 @@ class _ProfilePageState extends State<ProfilePage> {
   final _client = Supabase.instance.client;
   static final Map<String, _ProfileStats> _cachedStats = {};
   late Future<_ProfileStats> _statsFuture;
+  String? _avatarUrl;
+  bool _uploadingAvatar = false;
 
   @override
   void initState() {
     super.initState();
     _statsFuture = _loadStats();
+    _loadAvatar();
+  }
+
+  Future<void> _loadAvatar() async {
+    final uid = _client.auth.currentUser?.id;
+    if (uid == null) return;
+    try {
+      final row = await _client
+          .from('perfis')
+          .select('avatar_url')
+          .eq('id', uid)
+          .maybeSingle();
+      if (mounted && row != null) {
+        setState(() => _avatarUrl = row['avatar_url'] as String?);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _pickAndUploadAvatar() async {
+    final uid = _client.auth.currentUser?.id;
+    if (uid == null || _uploadingAvatar) return;
+
+    final picked = await ImagePicker().pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 512,
+      imageQuality: 85,
+    );
+    if (picked == null || !mounted) return;
+
+    setState(() => _uploadingAvatar = true);
+    try {
+      final bytes = await picked.readAsBytes();
+      final path = '$uid/avatar.jpg';
+      await _client.storage.from('avatars').uploadBinary(
+            path,
+            bytes,
+            fileOptions: const FileOptions(
+              upsert: true,
+              contentType: 'image/jpeg',
+            ),
+          );
+      final publicUrl = _client.storage.from('avatars').getPublicUrl(path);
+      final bustedUrl =
+          '$publicUrl?t=${DateTime.now().millisecondsSinceEpoch}';
+      await _client
+          .from('perfis')
+          .update({'avatar_url': bustedUrl}).eq('id', uid);
+      if (mounted) {
+        setState(() => _avatarUrl = bustedUrl);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Foto de perfil atualizada!')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Erro ao enviar foto: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _uploadingAvatar = false);
+    }
   }
 
   Future<_ProfileStats> _loadStats() async {
@@ -234,14 +300,41 @@ class _ProfilePageState extends State<ProfilePage> {
             padding: const EdgeInsets.all(16),
             child: Row(
               children: [
-                CircleAvatar(
-                  radius: 28,
-                  backgroundColor: theme.colorScheme.primaryContainer,
-                  child: Text(
-                    widget.perfil.nome.isNotEmpty
-                        ? widget.perfil.nome[0].toUpperCase()
-                        : 'M',
-                    style: theme.textTheme.headlineSmall,
+                GestureDetector(
+                  onTap: _pickAndUploadAvatar,
+                  child: Stack(
+                    children: [
+                      UserAvatar(
+                        name: widget.perfil.nome,
+                        avatarUrl: _avatarUrl,
+                        radius: 28,
+                      ),
+                      Positioned(
+                        right: 0,
+                        bottom: 0,
+                        child: Container(
+                          padding: const EdgeInsets.all(4),
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.primary,
+                            shape: BoxShape.circle,
+                          ),
+                          child: _uploadingAvatar
+                              ? const SizedBox(
+                                  width: 12,
+                                  height: 12,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 1.5,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Icon(
+                                  Icons.camera_alt_rounded,
+                                  size: 12,
+                                  color: Colors.white,
+                                ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(width: 16),
