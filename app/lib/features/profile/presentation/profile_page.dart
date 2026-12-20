@@ -12,6 +12,7 @@ import 'club_badges_section.dart';
 import 'public_profile_page.dart';
 import 'reading_diary_page.dart';
 import 'top_sagas_section.dart';
+import 'user_posts_section.dart';
 
 typedef _ProfileStats = ({
   int lidos,
@@ -42,6 +43,7 @@ class _ProfilePageState extends State<ProfilePage> {
   late Future<_ProfileStats> _statsFuture;
   String? _avatarUrl;
   bool _uploadingAvatar = false;
+  int _sectionIndex = 0;
 
   @override
   void initState() {
@@ -291,6 +293,7 @@ class _ProfilePageState extends State<ProfilePage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final email = _client.auth.currentUser?.email ?? '';
+    final uid = _client.auth.currentUser?.id;
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -298,331 +301,348 @@ class _ProfilePageState extends State<ProfilePage> {
         Card(
           child: Padding(
             padding: const EdgeInsets.all(16),
-            child: Row(
-              children: [
-                GestureDetector(
-                  onTap: _pickAndUploadAvatar,
-                  child: Stack(
-                    children: [
-                      UserAvatar(
-                        name: widget.perfil.nome,
-                        avatarUrl: _avatarUrl,
-                        radius: 28,
-                      ),
-                      Positioned(
-                        right: 0,
-                        bottom: 0,
-                        child: Container(
-                          padding: const EdgeInsets.all(4),
-                          decoration: BoxDecoration(
-                            color: theme.colorScheme.primary,
-                            shape: BoxShape.circle,
-                          ),
-                          child: _uploadingAvatar
-                              ? const SizedBox(
-                                  width: 12,
-                                  height: 12,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 1.5,
-                                    color: Colors.white,
-                                  ),
-                                )
-                              : const Icon(
-                                  Icons.camera_alt_rounded,
-                                  size: 12,
-                                  color: Colors.white,
-                                ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        widget.perfil.nome,
-                        style: theme.textTheme.titleLarge?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      if (email.isNotEmpty)
-                        Text(
-                          email,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      const SizedBox(height: 4),
-                      Chip(
-                        label: Text(
-                          widget.perfil.isAdmin ? 'Administrador' : 'Membro',
-                        ),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 16),
-        FutureBuilder<_ProfileStats>(
-          future: _statsFuture,
-          builder: (context, snapshot) {
-            final userId = _client.auth.currentUser?.id;
-            final stats = snapshot.data ??
-                (userId != null ? _cachedStats[userId] : null);
-            final loading = stats == null &&
-                snapshot.connectionState != ConnectionState.done;
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+            child: Column(
               children: [
                 Row(
                   children: [
-                    Expanded(
-                      child: _StatCard(
-                        label: 'Lidos',
-                        value: loading ? '—' : '${stats?.lidos ?? 0}',
+                    GestureDetector(
+                      onTap: _pickAndUploadAvatar,
+                      child: Stack(
+                        children: [
+                          UserAvatar(
+                            name: widget.perfil.nome,
+                            avatarUrl: _avatarUrl,
+                            radius: 28,
+                          ),
+                          Positioned(
+                            right: 0,
+                            bottom: 0,
+                            child: Container(
+                              padding: const EdgeInsets.all(4),
+                              decoration: BoxDecoration(
+                                color: theme.colorScheme.primary,
+                                shape: BoxShape.circle,
+                              ),
+                              child: _uploadingAvatar
+                                  ? const SizedBox(
+                                      width: 12,
+                                      height: 12,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 1.5,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : const Icon(
+                                      Icons.camera_alt_rounded,
+                                      size: 12,
+                                      color: Colors.white,
+                                    ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 14),
                     Expanded(
-                      child: _StatCard(
-                        label: 'Lendo',
-                        value: loading ? '—' : '${stats?.emAndamento ?? 0}',
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            widget.perfil.nome,
+                            style: theme.textTheme.titleLarge?.copyWith(
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          if (email.isNotEmpty)
+                            Text(
+                              email,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          const SizedBox(height: 4),
+                          Text(
+                            widget.perfil.isAdmin ? 'Administrador' : 'Membro',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: theme.colorScheme.primary,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _StatCard(
-                        label: '❤️ Amei',
-                        value: loading ? '—' : '${stats?.amei ?? 0}',
+                    if (uid != null)
+                      IconButton(
+                        tooltip: 'Ver perfil público',
+                        icon: const Icon(Icons.public_rounded),
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => PublicProfilePage(
+                              userId: uid,
+                              initialName: widget.perfil.nome,
+                            ),
+                          ),
+                        ),
                       ),
+                    IconButton(
+                      tooltip: 'Novidades',
+                      icon: const Icon(Icons.auto_awesome_rounded),
+                      onPressed: () =>
+                          showFeaturesOnboardingIfNeeded(context, force: true),
                     ),
                   ],
                 ),
                 const SizedBox(height: 12),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.auto_graph_rounded,
-                              size: 18,
-                              color: theme.colorScheme.primary,
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              'Seu Resumo (Wrapped)',
-                              style: theme.textTheme.titleSmall?.copyWith(
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _WrappedMetric(
-                                icon: Icons.menu_book_rounded,
-                                label: 'Páginas lidas',
-                                value: loading
-                                    ? '—'
-                                    : '${stats?.paginasLidas ?? 0}',
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: _WrappedMetric(
-                                icon: Icons.local_fire_department_rounded,
-                                label: 'Sequência atual',
-                                value: loading
-                                    ? '—'
-                                    : '${stats?.streakDias ?? 0} ${(stats?.streakDias ?? 0) == 1 ? 'dia' : 'dias'}',
-                              ),
-                            ),
-                          ],
-                        ),
-                        if (!loading &&
-                            (stats?.topEditora != null ||
-                                stats?.topPersonagem != null)) ...[
-                          const Divider(height: 20),
-                          if (stats?.topEditora != null)
-                            _WrappedHighlightRow(
-                              icon: Icons.apartment_rounded,
-                              label: 'Editora favorita',
-                              value: stats!.topEditora!,
-                            ),
-                          if (stats?.topPersonagem != null)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 6),
-                              child: _WrappedHighlightRow(
-                                icon: Icons.star_rounded,
-                                label: 'Personagem mais lido',
-                                value: stats!.topPersonagem!,
-                              ),
-                            ),
-                        ],
-                      ],
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: uid == null
+                            ? null
+                            : () => showFollowListSheet(
+                                  context,
+                                  userId: uid,
+                                  userName: widget.perfil.nome,
+                                  initialTab: 0,
+                                ),
+                        icon:
+                            const Icon(Icons.people_outline_rounded, size: 16),
+                        label: const Text('Seguidores'),
+                      ),
                     ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: uid == null
+                            ? null
+                            : () => showFollowListSheet(
+                                  context,
+                                  userId: uid,
+                                  userName: widget.perfil.nome,
+                                  initialTab: 1,
+                                ),
+                        icon:
+                            const Icon(Icons.person_search_outlined, size: 16),
+                        label: const Text('Seguindo'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        SegmentedButton<int>(
+          segments: const [
+            ButtonSegment(
+              value: 0,
+              label: Text('Resumo'),
+              icon: Icon(Icons.auto_graph_rounded, size: 16),
+            ),
+            ButtonSegment(
+              value: 1,
+              label: Text('Posts'),
+              icon: Icon(Icons.dynamic_feed_rounded, size: 16),
+            ),
+            ButtonSegment(
+              value: 2,
+              label: Text('Biblioteca'),
+              icon: Icon(Icons.folder_outlined, size: 16),
+            ),
+          ],
+          selected: {_sectionIndex},
+          onSelectionChanged: (s) => setState(() => _sectionIndex = s.first),
+        ),
+        const SizedBox(height: 16),
+        if (_sectionIndex == 0) ...[
+          FutureBuilder<_ProfileStats>(
+            future: _statsFuture,
+            builder: (context, snapshot) {
+              final stats =
+                  snapshot.data ?? (uid != null ? _cachedStats[uid] : null);
+              final loading = stats == null &&
+                  snapshot.connectionState != ConnectionState.done;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _StatCard(
+                          label: 'Lidos',
+                          value: loading ? '—' : '${stats?.lidos ?? 0}',
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _StatCard(
+                          label: 'Lendo',
+                          value: loading ? '—' : '${stats?.emAndamento ?? 0}',
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _StatCard(
+                          label: '❤️ Amei',
+                          value: loading ? '—' : '${stats?.amei ?? 0}',
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.auto_graph_rounded,
+                                size: 18,
+                                color: theme.colorScheme.primary,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                'Seu Resumo (Wrapped)',
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _WrappedMetric(
+                                  icon: Icons.menu_book_rounded,
+                                  label: 'Páginas lidas',
+                                  value: loading
+                                      ? '—'
+                                      : '${stats?.paginasLidas ?? 0}',
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: _WrappedMetric(
+                                  icon: Icons.local_fire_department_rounded,
+                                  label: 'Sequência atual',
+                                  value: loading
+                                      ? '—'
+                                      : '${stats?.streakDias ?? 0} ${(stats?.streakDias ?? 0) == 1 ? 'dia' : 'dias'}',
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (!loading &&
+                              (stats?.topEditora != null ||
+                                  stats?.topPersonagem != null)) ...[
+                            const Divider(height: 20),
+                            if (stats?.topEditora != null)
+                              _WrappedHighlightRow(
+                                icon: Icons.apartment_rounded,
+                                label: 'Editora favorita',
+                                value: stats!.topEditora!,
+                              ),
+                            if (stats?.topPersonagem != null)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 6),
+                                child: _WrappedHighlightRow(
+                                  icon: Icons.star_rounded,
+                                  label: 'Personagem mais lido',
+                                  value: stats!.topPersonagem!,
+                                ),
+                              ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+          if (uid != null) ...[
+            const SizedBox(height: 12),
+            TopSagasSection(userId: uid, editable: true),
+            const SizedBox(height: 12),
+            ClubBadgesSection(userId: uid),
+          ],
+        ] else if (_sectionIndex == 1) ...[
+          if (uid != null) UserPostsSection(userId: uid, canDelete: true),
+        ] else ...[
+          Card(
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.flag_outlined),
+                  title: const Text('Diário de Leitura & Meta Anual'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const ReadingDiaryPage()),
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.playlist_play_rounded),
+                  title: const Text('Listas da Comunidade'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const MemberListsPage()),
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.bookmarks_outlined),
+                  title: const Text('Momentos Marcados'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: _showSavedBookmarksSheet,
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.download_done_rounded),
+                  title: const Text('Gerenciar Downloads Offline'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const DownloadsPage()),
                   ),
                 ),
               ],
-            );
-          },
-        ),
-        const SizedBox(height: 16),
-        if (_client.auth.currentUser?.id != null) ...[
-          TopSagasSection(
-            userId: _client.auth.currentUser!.id,
-            editable: true,
+            ),
           ),
-          const SizedBox(height: 12),
-          ClubBadgesSection(userId: _client.auth.currentUser!.id),
+          const SizedBox(height: 20),
+          Text(
+            widget.perfil.hasUnlimitedDevices
+                ? 'Aparelhos (${widget.perfil.aparelhos.length} / Ilimitado)'
+                : 'Aparelhos (${widget.perfil.aparelhos.length}/${widget.perfil.limiteAparelhos})',
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 8),
+          ...widget.perfil.aparelhos.map((d) {
+            return Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              child: ListTile(
+                leading: const Icon(Icons.smartphone_rounded),
+                title: Text((d['nome'] as String?) ?? 'Aparelho'),
+                subtitle: Text((d['id'] as String?) ?? ''),
+              ),
+            );
+          }),
           const SizedBox(height: 16),
+          OutlinedButton.icon(
+            onPressed: () => _client.auth.signOut(),
+            icon: const Icon(Icons.logout_rounded),
+            label: const Text('Sair da conta'),
+          ),
         ],
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: () {
-                  final uid = _client.auth.currentUser?.id;
-                  if (uid == null) return;
-                  showFollowListSheet(
-                    context,
-                    userId: uid,
-                    userName: widget.perfil.nome,
-                    initialTab: 0,
-                  );
-                },
-                icon: const Icon(Icons.people_outline_rounded, size: 18),
-                label: const Text('Seguidores'),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: () {
-                  final uid = _client.auth.currentUser?.id;
-                  if (uid == null) return;
-                  showFollowListSheet(
-                    context,
-                    userId: uid,
-                    userName: widget.perfil.nome,
-                    initialTab: 1,
-                  );
-                },
-                icon: const Icon(Icons.person_search_outlined, size: 18),
-                label: const Text('Seguindo'),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const ReadingDiaryPage()),
-                ),
-                icon: const Icon(Icons.flag_outlined, size: 18),
-                label: const Text('Diário & Meta'),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const MemberListsPage()),
-                ),
-                icon: const Icon(Icons.playlist_play_rounded, size: 18),
-                label: const Text('Listas'),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: _showSavedBookmarksSheet,
-                icon: const Icon(Icons.bookmarks_outlined, size: 18),
-                label: const Text('Momentos'),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: () =>
-                    showFeaturesOnboardingIfNeeded(context, force: true),
-                icon: const Icon(Icons.auto_awesome_rounded, size: 18),
-                label: const Text('Novidades'),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        OutlinedButton.icon(
-          onPressed: () {
-            final uid = _client.auth.currentUser?.id;
-            if (uid == null) return;
-            Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => PublicProfilePage(
-                  userId: uid,
-                  initialName: widget.perfil.nome,
-                ),
-              ),
-            );
-          },
-          icon: const Icon(Icons.public_rounded),
-          label: const Text('Ver meu perfil público'),
-        ),
-        const SizedBox(height: 20),
-        Text(
-          widget.perfil.hasUnlimitedDevices
-              ? 'Aparelhos (${widget.perfil.aparelhos.length} / Ilimitado)'
-              : 'Aparelhos (${widget.perfil.aparelhos.length}/${widget.perfil.limiteAparelhos})',
-          style: theme.textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        const SizedBox(height: 8),
-        ...widget.perfil.aparelhos.map((d) {
-          return Card(
-            margin: const EdgeInsets.only(bottom: 8),
-            child: ListTile(
-              leading: const Icon(Icons.smartphone_rounded),
-              title: Text((d['nome'] as String?) ?? 'Aparelho'),
-              subtitle: Text((d['id'] as String?) ?? ''),
-            ),
-          );
-        }),
-        const SizedBox(height: 24),
-        FilledButton.tonalIcon(
-          onPressed: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const DownloadsPage()),
-          ),
-          icon: const Icon(Icons.download_done_rounded),
-          label: const Text('Gerenciar Downloads Offline'),
-        ),
-        const SizedBox(height: 12),
-        OutlinedButton.icon(
-          onPressed: () => _client.auth.signOut(),
-          icon: const Icon(Icons.logout_rounded),
-          label: const Text('Sair da conta'),
-        ),
       ],
     );
   }

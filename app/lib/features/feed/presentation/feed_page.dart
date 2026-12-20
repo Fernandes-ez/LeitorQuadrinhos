@@ -358,14 +358,27 @@ class _FeedPageState extends State<FeedPage> {
     );
 
     if (ok != true || textCtrl.text.trim().isEmpty || _uid.isEmpty) return;
-    await _client.from('feed_posts').insert({
-      'usuario_id': _uid,
-      'tipo': 'post',
-      'texto': textCtrl.text.trim(),
-      'saga_id': selectedSagaId,
-      'contem_spoiler': isSpoiler,
-    });
-    if (mounted) setState(_reload);
+    try {
+      await _client.from('feed_posts').insert({
+        'usuario_id': _uid,
+        'tipo': 'post',
+        'texto': textCtrl.text.trim(),
+        'saga_id': selectedSagaId,
+        'contem_spoiler': isSpoiler,
+      });
+      if (mounted) {
+        setState(_reload);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Publicado no Feed!')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Erro ao publicar: $e')),
+        );
+      }
+    }
   }
 
   String _formatRelative(String? iso) {
@@ -616,6 +629,18 @@ class _FeedPageState extends State<FeedPage> {
                   return const Padding(
                     padding: EdgeInsets.all(32),
                     child: Center(child: CircularProgressIndicator()),
+                  );
+                }
+                if (snap.hasError) {
+                  return Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Center(
+                      child: Text(
+                        'Erro ao carregar o Feed: ${snap.error}',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: theme.colorScheme.error),
+                      ),
+                    ),
                   );
                 }
                 final posts = snap.data ?? const [];

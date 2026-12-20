@@ -10,6 +10,7 @@ import '../../chat/presentation/chat_groups_page.dart';
 import '../../reader/presentation/reader_page.dart';
 import 'club_badges_section.dart';
 import 'top_sagas_section.dart';
+import 'user_posts_section.dart';
 
 /// Perfil público de um membro: seguir, recém-lidos, lista de gostei e recomendações.
 class PublicProfilePage extends StatefulWidget {
@@ -358,6 +359,15 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
                   TopSagasSection(userId: widget.userId),
                   const SizedBox(height: 12),
                   ClubBadgesSection(userId: widget.userId),
+                  const SizedBox(height: 22),
+                  Text(
+                    'Publicações no Feed',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  UserPostsSection(userId: widget.userId, canDelete: _isOwn),
                   const SizedBox(height: 22),
                   Text(
                     'Recém-lidos',
