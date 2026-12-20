@@ -28,6 +28,18 @@ if str(SCRIPTS_DIR) not in sys.path:
 from drive_convert_comics import DRIVE_SCOPES  # noqa: E402
 
 
+def _normalize_secret(raw: str, json_field: str) -> str:
+    val = raw.strip()
+    if val.startswith("{"):
+        try:
+            parsed = json.loads(val)
+            if isinstance(parsed, dict) and json_field in parsed:
+                val = str(parsed[json_field]).strip()
+        except json.JSONDecodeError:
+            pass
+    return "".join(val.splitlines()).strip()
+
+
 def _supabase_req(
     supabase_url: str,
     service_key: str,
@@ -40,9 +52,11 @@ def _supabase_req(
     data = json.dumps(body).encode("utf-8") if body is not None else None
     headers = {
         "apikey": service_key,
-        "Authorization": f"Bearer {service_key}",
         "Content-Type": "application/json",
+        "User-Agent": "AlexandriaComicInfo/1.0",
     }
+    if service_key.startswith("eyJ"):
+        headers["Authorization"] = f"Bearer {service_key}"
     if method in ("PATCH", "POST"):
         headers["Prefer"] = "return=minimal"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
@@ -154,8 +168,11 @@ def main() -> int:
     args = parser.parse_args()
 
     sa_raw = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON", "").strip()
-    supa_url = os.environ.get("SUPABASE_URL", "").strip()
-    supa_key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    supa_url = _normalize_secret(os.environ.get("SUPABASE_URL", ""), "SUPABASE_URL")
+    supa_key = _normalize_secret(
+        os.environ.get("SUPABASE_SERVICE_ROLE_KEY", ""),
+        "SUPABASE_SERVICE_ROLE_KEY",
+    )
     if not sa_raw or not supa_url or not supa_key:
         print("[AVISO] Secrets do Supabase/Drive não configurados; ComicInfo.xml pulado.")
         return 0 if args.skip_if_unconfigured else 1
