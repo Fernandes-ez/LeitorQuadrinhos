@@ -60,9 +60,14 @@ def _supabase_req(
     if method in ("PATCH", "POST"):
         headers["Prefer"] = "return=minimal"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        raw = resp.read()
-        return json.loads(raw.decode("utf-8")) if raw else None
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            raw = resp.read()
+            return json.loads(raw.decode("utf-8")) if raw else None
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="replace")
+        print(f"[ERRO SUPABASE] HTTP {exc.code} em {method} {path}: {err_body}", file=sys.stderr)
+        raise
 
 
 def _drive_range(access_token: str, file_id: str, start: int, end: int) -> bytes | None:
@@ -133,7 +138,10 @@ def _extract_comicinfo_xml(access_token: str, file_id: str, total_size: int) -> 
     if method == 0:
         raw_xml = slice_bytes
     elif method == 8:
-        raw_xml = zlib.decompress(slice_bytes, -zlib.MAX_WBITS)
+        try:
+            raw_xml = zlib.decompress(slice_bytes, -zlib.MAX_WBITS)
+        except zlib.error:
+            return None
     else:
         return None
     return raw_xml.decode("utf-8", errors="replace")
@@ -191,7 +199,7 @@ def main() -> int:
     sagas = _supabase_req(
         supa_url,
         supa_key,
-        f"sagas?select=id,titulo,sinopse,autor,tags,capitulos(drive_file_id,formato,tamanho_bytes,numero)&or=(sinopse.eq.,autor.eq.)&limit={args.limit}",
+        f"sagas?select=id,titulo,sinopse,autor,tags,capitulos(drive_file_id,tamanho_bytes,numero)&or=(sinopse.is.null,sinopse.eq.,autor.is.null,autor.eq.)&limit={args.limit}",
     )
     if not isinstance(sagas, list):
         return 0
@@ -203,15 +211,18 @@ def main() -> int:
             key=lambda c: c.get("numero") or 0,
         )
         cbz = next(
-            (c for c in caps if (c.get("formato") or "").lower() in ("cbz", "zip")),
+            (c for c in caps if c.get("drive_file_id") and c.get("tamanho_bytes")),
             None,
         )
-        if not cbz or not cbz.get("tamanho_bytes"):
+        if not cbz:
             continue
 
-        xml_text = _extract_comicinfo_xml(
-            access_token, cbz["drive_file_id"], int(cbz["tamanho_bytes"])
-        )
+        try:
+            xml_text = _extract_comicinfo_xml(
+                access_token, cbz["drive_file_id"], int(cbz["tamanho_bytes"])
+            )
+        except (struct.error, ValueError):
+            continue
         if not xml_text:
             continue
 
