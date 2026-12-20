@@ -253,9 +253,9 @@ Deno.serve(async (req) => {
 
     const url = new URL(req.url);
     const fileId = url.searchParams.get('fileId');
-    if (!fileId) {
+    if (!fileId || !/^[a-zA-Z0-9_-]{10,120}$/.test(fileId)) {
       return new Response(
-        JSON.stringify({ error: 'Parâmetro fileId obrigatório.' }),
+        JSON.stringify({ error: 'Parâmetro fileId inválido.' }),
         {
           status: 400,
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },

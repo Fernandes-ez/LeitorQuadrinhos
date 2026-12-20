@@ -27,8 +27,8 @@ Deno.serve(async (req) => {
       fileId = body.fileId as string | undefined ?? null;
     }
 
-    if (!fileId) {
-      return new Response(JSON.stringify({ error: 'Parâmetro fileId obrigatório.' }), {
+    if (!fileId || !/^[a-zA-Z0-9_-]{10,120}$/.test(fileId)) {
+      return new Response(JSON.stringify({ error: 'Parâmetro fileId inválido.' }), {
         status: 400,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });

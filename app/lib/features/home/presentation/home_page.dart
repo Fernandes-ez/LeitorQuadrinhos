@@ -545,6 +545,28 @@ class _HomePageState extends State<HomePage> {
           ),
           const SizedBox(height: 10),
           _buildSearchFilterBar(tipo),
+          const SizedBox(height: 12),
+          Card(
+            child: ListTile(
+              dense: true,
+              leading: Icon(
+                Icons.dynamic_feed_rounded,
+                color: theme.colorScheme.primary,
+              ),
+              title: const Text(
+                'Feed do Clube',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              subtitle: const Text(
+                'Posts, momentos, enquete da semana e ranking',
+                style: TextStyle(fontSize: 12),
+              ),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const FeedPage()),
+              ),
+            ),
+          ),
           const SizedBox(height: 14),
           if (_searching)
             const Center(child: CircularProgressIndicator())

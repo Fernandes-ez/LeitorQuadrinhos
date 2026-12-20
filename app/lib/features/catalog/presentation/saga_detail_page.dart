@@ -606,6 +606,7 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
     ];
     final ctrl = TextEditingController(text: _resenha);
     final selectedMoods = List<String>.from(_climas);
+    var shareToFeed = true;
 
     final ok = await showDialog<bool>(
       context: context,
@@ -650,6 +651,15 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
                     );
                   }).toList(),
                 ),
+                const SizedBox(height: 8),
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: shareToFeed,
+                  title: const Text('Compartilhar no Feed do Clube'),
+                  onChanged: (v) =>
+                      setDialogState(() => shareToFeed = v ?? true),
+                ),
               ],
             ),
           ),
@@ -667,10 +677,22 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
       ),
     );
     if (ok == true) {
+      final text = ctrl.text.trim();
       await _saveAvaliacao(
-        resenha: ctrl.text.trim(),
+        resenha: text,
         climas: selectedMoods,
       );
+      final uid = _client.auth.currentUser?.id;
+      if (shareToFeed && uid != null && (text.isNotEmpty || selectedMoods.isNotEmpty)) {
+        final moodStr =
+            selectedMoods.isNotEmpty ? ' [${selectedMoods.join(' • ')}]' : '';
+        await _client.from('feed_posts').insert({
+          'usuario_id': uid,
+          'tipo': 'resenha',
+          'texto': '$text$moodStr'.trim(),
+          'saga_id': _sagaId,
+        });
+      }
     }
   }
 

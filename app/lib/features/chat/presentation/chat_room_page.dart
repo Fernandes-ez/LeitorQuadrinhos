@@ -139,9 +139,10 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       ),
     );
     if (picked == null || !mounted) return;
-    await _client.from('chat_grupos').update({
-      'buddy_saga_id': picked.isEmpty ? null : picked,
-    }).eq('id', _grupoId);
+    await _client.rpc('definir_buddy_saga', params: {
+      'p_grupo_id': _grupoId,
+      'p_saga_id': picked.isEmpty ? null : picked,
+    });
     _loadBuddyRead();
   }
 

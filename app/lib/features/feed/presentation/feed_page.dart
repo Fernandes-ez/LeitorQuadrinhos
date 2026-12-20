@@ -367,6 +367,22 @@ class _FeedPageState extends State<FeedPage> {
     if (mounted) setState(_reload);
   }
 
+  String _formatRelative(String? iso) {
+    final dt = iso == null ? null : DateTime.tryParse(iso)?.toLocal();
+    if (dt == null) return '';
+    final diff = DateTime.now().difference(dt);
+    if (diff.inMinutes < 1) return 'agora';
+    if (diff.inMinutes < 60) return 'há ${diff.inMinutes}m';
+    if (diff.inHours < 24) return 'há ${diff.inHours}h';
+    if (diff.inDays < 7) return 'há ${diff.inDays}d';
+    return '${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')}';
+  }
+
+  Future<void> _deletePost(String postId) async {
+    await _client.from('feed_posts').delete().eq('id', postId);
+    if (mounted) setState(_reload);
+  }
+
   Future<void> _showMonthlyRanking() async {
     final rows = await _client.rpc('ranking_mensal_clube');
     if (!mounted) return;
@@ -462,10 +478,13 @@ class _FeedPageState extends State<FeedPage> {
         icon: const Icon(Icons.edit_rounded),
         label: const Text('Publicar'),
       ),
-      body: RefreshIndicator(
-        onRefresh: () async => setState(_reload),
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 88),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 680),
+          child: RefreshIndicator(
+            onRefresh: () async => setState(_reload),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 88),
           children: [
             Row(
               children: [
@@ -600,13 +619,29 @@ class _FeedPageState extends State<FeedPage> {
                 }
                 final posts = snap.data ?? const [];
                 if (posts.isEmpty) {
-                  return const Padding(
-                    padding: EdgeInsets.all(32),
+                  return Padding(
+                    padding: const EdgeInsets.all(32),
                     child: Center(
-                      child: Text(
-                        'Nenhuma publicação ainda. Seja o primeiro a postar!',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: AppTheme.textMuted),
+                      child: Column(
+                        children: [
+                          Text(
+                            _onlyFollowing
+                                ? 'Você ainda não segue ninguém com posts recentes.'
+                                : 'Nenhuma publicação ainda. Seja o primeiro a postar!',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: AppTheme.textMuted),
+                          ),
+                          if (_onlyFollowing) ...[
+                            const SizedBox(height: 12),
+                            OutlinedButton(
+                              onPressed: () => setState(() {
+                                _onlyFollowing = false;
+                                _postsFuture = _loadPosts();
+                              }),
+                              child: const Text('Ver clube todo'),
+                            ),
+                          ],
+                        ],
                       ),
                     ),
                   );
@@ -631,6 +666,12 @@ class _FeedPageState extends State<FeedPage> {
                     final liked = _likedByMe.contains(pid);
                     final likes = _likeCounts[pid] ?? 0;
                     final comments = _commentCounts[pid] ?? 0;
+                    final tipo = (p['tipo'] as String?) ?? 'post';
+                    final tipoLabel = switch (tipo) {
+                      'momento' => 'Momento',
+                      'resenha' => 'Resenha',
+                      _ => 'Post',
+                    };
 
                     return Card(
                       margin: const EdgeInsets.only(bottom: 12),
@@ -641,21 +682,52 @@ class _FeedPageState extends State<FeedPage> {
                           children: [
                             Row(
                               children: [
-                                InkWell(
-                                  onTap: () => Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) => PublicProfilePage(
-                                        userId: uid,
-                                        initialName: nome,
-                                      ),
-                                    ),
-                                  ),
+                                CircleAvatar(
+                                  radius: 16,
+                                  backgroundColor:
+                                      theme.colorScheme.primaryContainer,
                                   child: Text(
-                                    nome,
+                                    nome.isNotEmpty
+                                        ? nome[0].toUpperCase()
+                                        : 'M',
                                     style: TextStyle(
+                                      fontSize: 13,
                                       fontWeight: FontWeight.bold,
                                       color: theme.colorScheme.primary,
                                     ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      InkWell(
+                                        onTap: () => Navigator.of(context).push(
+                                          MaterialPageRoute(
+                                            builder: (_) => PublicProfilePage(
+                                              userId: uid,
+                                              initialName: nome,
+                                            ),
+                                          ),
+                                        ),
+                                        child: Text(
+                                          nome,
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            color: theme.colorScheme.primary,
+                                          ),
+                                        ),
+                                      ),
+                                      Text(
+                                        '$tipoLabel • ${_formatRelative(p['criado_em'] as String?)}',
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          color: AppTheme.textMuted,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                                 if (p['contem_spoiler'] == true) ...[
@@ -678,6 +750,16 @@ class _FeedPageState extends State<FeedPage> {
                                     ),
                                   ),
                                 ],
+                                if (uid == _uid)
+                                  IconButton(
+                                    tooltip: 'Excluir post',
+                                    icon: const Icon(
+                                      Icons.delete_outline_rounded,
+                                      size: 18,
+                                      color: AppTheme.textMuted,
+                                    ),
+                                    onPressed: () => _deletePost(pid),
+                                  ),
                               ],
                             ),
                             if (texto.isNotEmpty) ...[
@@ -822,6 +904,8 @@ class _FeedPageState extends State<FeedPage> {
               },
             ),
           ],
+        ),
+      ),
         ),
       ),
     );
