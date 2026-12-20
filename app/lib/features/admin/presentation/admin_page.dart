@@ -618,6 +618,114 @@ class _AdminPageState extends State<AdminPage> {
     }
   }
 
+  Future<void> _showCreatePollDialog() async {
+    final sagasRaw = await _client
+        .from('sagas')
+        .select('id, titulo')
+        .order('titulo', ascending: true)
+        .limit(200);
+    if (!mounted) return;
+    final sagas = (sagasRaw as List<dynamic>)
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+
+    final titleCtrl = TextEditingController(
+      text: 'Qual será a próxima Leitura da Semana?',
+    );
+    final selectedIds = <String>{};
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Nova Enquete da Semana'),
+          content: SizedBox(
+            width: 380,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: titleCtrl,
+                  decoration: const InputDecoration(labelText: 'Pergunta'),
+                ),
+                const SizedBox(height: 10),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('Escolha 2 a 4 sagas candidatas:',
+                      style: TextStyle(fontSize: 12)),
+                ),
+                SizedBox(
+                  height: 200,
+                  child: ListView.builder(
+                    itemCount: sagas.length,
+                    itemBuilder: (_, i) {
+                      final s = sagas[i];
+                      final id = s['id'] as String;
+                      return CheckboxListTile(
+                        dense: true,
+                        value: selectedIds.contains(id),
+                        title: Text(
+                          (s['titulo'] as String?) ?? 'Saga',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        onChanged: (v) {
+                          setDialogState(() {
+                            if (v == true && selectedIds.length < 4) {
+                              selectedIds.add(id);
+                            } else if (v == false) {
+                              selectedIds.remove(id);
+                            }
+                          });
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Publicar'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (ok != true || selectedIds.length < 2 || !mounted) return;
+    await _client
+        .from('enquetes_semana')
+        .update({'ativa': false}).eq('ativa', true);
+    final poll = await _client
+        .from('enquetes_semana')
+        .insert({
+          'titulo': titleCtrl.text.trim().isEmpty
+              ? 'Qual será a próxima Leitura da Semana?'
+              : titleCtrl.text.trim(),
+          'ativa': true,
+          'criado_por': _client.auth.currentUser?.id,
+        })
+        .select('id')
+        .single();
+    await _client.from('enquetes_opcoes').insert(
+      selectedIds
+          .map((sid) => {'enquete_id': poll['id'], 'saga_id': sid})
+          .toList(),
+    );
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enquete publicada no Feed!')),
+      );
+    }
+  }
+
   Future<void> _showWeeklyPickDialog() async {
     final sagasRaw = await _client
         .from('sagas')
@@ -957,6 +1065,23 @@ class _AdminPageState extends State<AdminPage> {
               trailing: FilledButton.tonal(
                 onPressed: _showWeeklyPickDialog,
                 child: const Text('Definir'),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.poll_rounded),
+              title: const Text(
+                'Enquete da Semana (Feed)',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              subtitle: const Text(
+                'Criar votação com 2 a 4 sagas no Feed do Clube.',
+              ),
+              trailing: FilledButton.tonal(
+                onPressed: _showCreatePollDialog,
+                child: const Text('Criar'),
               ),
             ),
           ),

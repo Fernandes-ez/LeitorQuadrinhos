@@ -1344,54 +1344,68 @@ class _ReaderPageState extends State<ReaderPage> {
         .toList();
 
     if (groups.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Você ainda não participa de nenhum chat.')),
-      );
-      return;
+      // Ainda permite publicar no Feed mesmo sem participar de chats
     }
 
     final noteCtrl = TextEditingController();
+    var spoiler = false;
     final selectedGroup = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'Compartilhar página $_currentPage',
-                style: Theme.of(ctx).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: noteCtrl,
-                decoration: const InputDecoration(
-                  hintText: 'Comentário opcional...',
-                  border: OutlineInputBorder(),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Compartilhar página $_currentPage',
+                  style: Theme.of(ctx).textTheme.titleMedium,
                 ),
-              ),
-              const SizedBox(height: 12),
-              Flexible(
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: groups.length,
-                  itemBuilder: (_, i) {
-                    final g = groups[i];
-                    return ListTile(
-                      leading: Icon(
-                        (g['is_dm'] == true)
-                            ? Icons.person_rounded
-                            : Icons.forum_rounded,
-                      ),
-                      title: Text((g['nome'] as String?) ?? 'Chat'),
-                      onTap: () => Navigator.pop(ctx, g),
-                    );
-                  },
+                const SizedBox(height: 8),
+                TextField(
+                  controller: noteCtrl,
+                  decoration: const InputDecoration(
+                    hintText: 'Comentário opcional...',
+                    border: OutlineInputBorder(),
+                  ),
                 ),
-              ),
-            ],
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: spoiler,
+                  title: const Text('Marcar como spoiler (para o Feed)'),
+                  onChanged: (v) => setSheetState(() => spoiler = v ?? false),
+                ),
+                FilledButton.icon(
+                  onPressed: () => Navigator.pop(ctx, {'_toFeed': true}),
+                  icon: const Icon(Icons.dynamic_feed_rounded),
+                  label: const Text('Publicar momento no Feed'),
+                ),
+                if (groups.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Flexible(
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: groups.length,
+                      itemBuilder: (_, i) {
+                        final g = groups[i];
+                        return ListTile(
+                          leading: Icon(
+                            (g['is_dm'] == true)
+                                ? Icons.person_rounded
+                                : Icons.forum_rounded,
+                          ),
+                          title: Text((g['nome'] as String?) ?? 'Chat'),
+                          onTap: () => Navigator.pop(ctx, g),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
       ),
@@ -1399,6 +1413,23 @@ class _ReaderPageState extends State<ReaderPage> {
 
     if (selectedGroup == null || !mounted) return;
     final texto = noteCtrl.text.trim();
+    if (selectedGroup['_toFeed'] == true) {
+      await client.from('feed_posts').insert({
+        'usuario_id': userId,
+        'tipo': 'momento',
+        'texto': texto,
+        'saga_id': widget.capitulo['saga_id'],
+        'capitulo_id': _capituloId,
+        'pagina': _currentPage,
+        'contem_spoiler': spoiler,
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Momento publicado no Feed!')),
+        );
+      }
+      return;
+    }
     await client.from('chat_mensagens').insert({
       'grupo_id': selectedGroup['id'],
       'usuario_id': userId,

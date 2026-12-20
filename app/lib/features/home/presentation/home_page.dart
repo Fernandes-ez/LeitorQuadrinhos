@@ -14,6 +14,7 @@ import '../../catalog/presentation/personagens_page.dart';
 import '../../catalog/presentation/reading_order_page.dart';
 import '../../catalog/presentation/saga_detail_page.dart';
 import '../../chat/presentation/chat_groups_page.dart';
+import '../../feed/presentation/feed_page.dart';
 import '../../notifications/presentation/notifications_page.dart';
 import '../../profile/presentation/profile_page.dart';
 import '../../reader/presentation/reader_page.dart';
@@ -341,6 +342,19 @@ class _HomePageState extends State<HomePage> {
           ],
         ),
         actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: IconButton.outlined(
+              tooltip: 'Feed do Clube',
+              style: IconButton.styleFrom(
+                side: const BorderSide(color: AppTheme.borderHairline),
+              ),
+              icon: const Icon(Icons.dynamic_feed_rounded, size: 20),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const FeedPage()),
+              ),
+            ),
+          ),
           Padding(
             padding: const EdgeInsets.only(right: 8),
             child: IconButton.outlined(

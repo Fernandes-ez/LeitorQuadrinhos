@@ -3,10 +3,12 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../shared/widgets/features_onboarding_sheet.dart';
 import '../../auth/data/device_service.dart';
+import '../../catalog/presentation/member_lists_page.dart';
 import '../../reader/presentation/downloads_page.dart';
 import '../../reader/presentation/reader_page.dart';
 import 'club_badges_section.dart';
 import 'public_profile_page.dart';
+import 'reading_diary_page.dart';
 import 'top_sagas_section.dart';
 
 typedef _ProfileStats = ({
@@ -428,6 +430,30 @@ class _ProfilePageState extends State<ProfilePage> {
                 },
                 icon: const Icon(Icons.person_search_outlined, size: 18),
                 label: const Text('Seguindo'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const ReadingDiaryPage()),
+                ),
+                icon: const Icon(Icons.flag_outlined, size: 18),
+                label: const Text('Diário & Meta'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const MemberListsPage()),
+                ),
+                icon: const Icon(Icons.playlist_play_rounded, size: 18),
+                label: const Text('Listas'),
               ),
             ),
           ],

@@ -38,6 +38,20 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
     _future = _load();
   }
 
+  Future<Map<String, dynamic>?> _loadAffinity() async {
+    if (_isOwn) return null;
+    try {
+      final rows = await _client.rpc(
+        'afinidade_usuario',
+        params: {'p_target_id': widget.userId},
+      );
+      if (rows is List && rows.isNotEmpty) {
+        return Map<String, dynamic>.from(rows.first as Map);
+      }
+    } catch (_) {}
+    return null;
+  }
+
   Future<_PublicProfileData> _load() async {
     final currentUserId = _client.auth.currentUser?.id;
 
@@ -283,6 +297,67 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
                     ),
                   ),
                   const SizedBox(height: 18),
+                  if (!_isOwn)
+                    FutureBuilder<Map<String, dynamic>?>(
+                      future: _loadAffinity(),
+                      builder: (_, snap) {
+                        final aff = snap.data;
+                        if (aff == null) return const SizedBox.shrink();
+                        final common = (aff['em_comum'] as num?)?.toInt() ?? 0;
+                        if (common == 0) return const SizedBox.shrink();
+                        final pct =
+                            (aff['afinidade_pct'] as num?)?.toInt() ?? 0;
+                        final titles =
+                            ((aff['sagas_em_comum'] as List<dynamic>?) ??
+                                    const [])
+                                .map((e) => e.toString())
+                                .take(3)
+                                .toList();
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: AppTheme.surfaceCard,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: theme.colorScheme.primary
+                                  .withValues(alpha: 0.35),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(Icons.favorite_rounded,
+                                  color: theme.colorScheme.primary, size: 20),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '$pct% de afinidade • $common saga(s) em comum',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                    if (titles.isNotEmpty)
+                                      Text(
+                                        'Vocês curtiram: ${titles.join(', ')}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          color: AppTheme.textMuted,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
                   TopSagasSection(userId: widget.userId),
                   const SizedBox(height: 12),
                   ClubBadgesSection(userId: widget.userId),

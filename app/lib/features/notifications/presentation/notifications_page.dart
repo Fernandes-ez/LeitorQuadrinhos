@@ -75,6 +75,7 @@ class NotificationsPage extends StatefulWidget {
 class _NotificationsPageState extends State<NotificationsPage> {
   final _client = Supabase.instance.client;
   _NotifFilter _filter = _NotifFilter.todos;
+  Set<String> _followedSagaIds = const {};
   late Future<
       ({
         List<Map<String, dynamic>> seguidores,
@@ -128,6 +129,18 @@ class _NotificationsPageState extends State<NotificationsPage> {
       lancamentosFuture,
       recomendacoesFuture,
     ]);
+
+    if (userId != null) {
+      try {
+        final fol = await _client
+            .from('sagas_seguidas')
+            .select('saga_id')
+            .eq('usuario_id', userId);
+        _followedSagaIds = (fol as List<dynamic>)
+            .map((e) => e['saga_id'] as String)
+            .toSet();
+      } catch (_) {}
+    }
 
     await NotificationsPage.markAllAsSeen();
     widget.onLoaded?.call();
@@ -308,6 +321,8 @@ class _NotificationsPageState extends State<NotificationsPage> {
                 const SizedBox(height: 8),
                 ...data.lancamentos.map((cap) {
                   final saga = cap['sagas'] as Map<String, dynamic>?;
+                  final isFollowed =
+                      saga != null && _followedSagaIds.contains(saga['id']);
                   final sagaTitulo = (saga?['titulo'] as String?) ?? 'Saga';
                   final capNumero = cap['numero'];
                   final capTitulo = (cap['titulo'] as String?) ?? '';
@@ -341,12 +356,17 @@ class _NotificationsPageState extends State<NotificationsPage> {
                       ),
                       subtitle: Text(
                         [
+                          if (isFollowed) '★ Saga seguida',
                           if (capTitulo.isNotEmpty) capTitulo,
                           _formatRelative(created),
                         ].where((s) => s.isNotEmpty).join(' • '),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: AppTheme.textMuted),
+                        style: TextStyle(
+                          color: isFollowed
+                              ? theme.colorScheme.primary
+                              : AppTheme.textMuted,
+                        ),
                       ),
                       trailing: isNew
                           ? _NewDot(color: theme.colorScheme.primary)

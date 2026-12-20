@@ -33,8 +33,11 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
   bool _downloadingAll = false;
   int? _nota;
   bool _favorito = false;
+  bool _followingSaga = false;
   String _resenha = '';
   List<String> _climas = const [];
+  Map<String, int> _reviewLikeCounts = {};
+  Set<String> _reviewLikedByMe = {};
   late Future<List<Map<String, dynamic>>> _reviewsFuture;
   bool _isAdmin = false;
 
@@ -46,6 +49,7 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
     _saga = Map<String, dynamic>.from(widget.saga);
     _capitulosFuture = _loadCapitulos();
     _loadAvaliacao();
+    _loadFollowingSaga();
     _reviewsFuture = _loadReviews();
     _loadAdminStatus();
   }
@@ -448,6 +452,49 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
     }
   }
 
+  Future<void> _loadFollowingSaga() async {
+    final uid = _client.auth.currentUser?.id;
+    if (uid == null) return;
+    try {
+      final row = await _client
+          .from('sagas_seguidas')
+          .select('saga_id')
+          .eq('usuario_id', uid)
+          .eq('saga_id', _sagaId)
+          .maybeSingle();
+      if (mounted) setState(() => _followingSaga = row != null);
+    } catch (_) {}
+  }
+
+  Future<void> _toggleFollowSaga() async {
+    final uid = _client.auth.currentUser?.id;
+    if (uid == null) return;
+    final next = !_followingSaga;
+    setState(() => _followingSaga = next);
+    if (next) {
+      await _client
+          .from('sagas_seguidas')
+          .upsert({'usuario_id': uid, 'saga_id': _sagaId});
+    } else {
+      await _client
+          .from('sagas_seguidas')
+          .delete()
+          .eq('usuario_id', uid)
+          .eq('saga_id', _sagaId);
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            next
+                ? 'Você receberá avisos de novos capítulos desta saga!'
+                : 'Deixou de seguir esta saga.',
+          ),
+        ),
+      );
+    }
+  }
+
   Future<List<Map<String, dynamic>>> _loadReviews() async {
     try {
       final rows = await _client
@@ -456,14 +503,60 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
           .eq('saga_id', _sagaId)
           .order('atualizado_em', ascending: false)
           .limit(20);
-      return (rows as List<dynamic>)
+      final list = (rows as List<dynamic>)
           .map((e) => Map<String, dynamic>.from(e as Map))
           .where((r) =>
               ((r['resenha'] as String?) ?? '').trim().isNotEmpty ||
               ((r['climas'] as List<dynamic>?) ?? const []).isNotEmpty)
           .toList();
+
+      final uid = _client.auth.currentUser?.id;
+      final likes = await _client
+          .from('avaliacoes_curtidas')
+          .select('usuario_id, avaliacao_usuario_id')
+          .eq('saga_id', _sagaId);
+      final counts = <String, int>{};
+      final byMe = <String>{};
+      for (final l in likes as List<dynamic>) {
+        final authorId = l['avaliacao_usuario_id'] as String;
+        counts[authorId] = (counts[authorId] ?? 0) + 1;
+        if (l['usuario_id'] == uid) byMe.add(authorId);
+      }
+      _reviewLikeCounts = counts;
+      _reviewLikedByMe = byMe;
+      return list;
     } catch (_) {
       return const [];
+    }
+  }
+
+  Future<void> _toggleReviewLike(String authorId) async {
+    final uid = _client.auth.currentUser?.id;
+    if (uid == null) return;
+    final liked = _reviewLikedByMe.contains(authorId);
+    setState(() {
+      if (liked) {
+        _reviewLikedByMe.remove(authorId);
+        _reviewLikeCounts[authorId] =
+            ((_reviewLikeCounts[authorId] ?? 1) - 1).clamp(0, 99999);
+      } else {
+        _reviewLikedByMe.add(authorId);
+        _reviewLikeCounts[authorId] = (_reviewLikeCounts[authorId] ?? 0) + 1;
+      }
+    });
+    if (liked) {
+      await _client
+          .from('avaliacoes_curtidas')
+          .delete()
+          .eq('usuario_id', uid)
+          .eq('avaliacao_usuario_id', authorId)
+          .eq('saga_id', _sagaId);
+    } else {
+      await _client.from('avaliacoes_curtidas').insert({
+        'usuario_id': uid,
+        'avaliacao_usuario_id': authorId,
+        'saga_id': _sagaId,
+      });
     }
   }
 
@@ -654,6 +747,18 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
       appBar: AppBar(
         title: Text(titulo),
         actions: [
+          IconButton(
+            icon: Icon(
+              _followingSaga
+                  ? Icons.notifications_active_rounded
+                  : Icons.notifications_none_rounded,
+              color: _followingSaga ? theme.colorScheme.primary : null,
+            ),
+            tooltip: _followingSaga
+                ? 'Seguindo novos capítulos'
+                : 'Acompanhar novos capítulos',
+            onPressed: _toggleFollowSaga,
+          ),
           IconButton(
             icon: const Icon(Icons.send_rounded),
             tooltip: 'Indicar no chat',
@@ -1059,6 +1164,7 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
                   ),
                   const SizedBox(height: 8),
                   ...reviews.map((r) {
+                    final authorId = r['usuario_id'] as String;
                     final nome =
                         ((r['perfis'] as Map?)?['nome'] as String?) ?? 'Membro';
                     final texto = (r['resenha'] as String?) ?? '';
@@ -1066,6 +1172,8 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
                         .map((e) => e.toString())
                         .toList();
                     final nota = r['nota'] as int?;
+                    final liked = _reviewLikedByMe.contains(authorId);
+                    final likesCount = _reviewLikeCounts[authorId] ?? 0;
                     final notaIcon = nota == 2
                         ? '❤️'
                         : nota == 1
@@ -1093,6 +1201,37 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
                                   const SizedBox(width: 6),
                                   Text(notaIcon),
                                 ],
+                                const Spacer(),
+                                InkWell(
+                                  onTap: () => _toggleReviewLike(authorId),
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 6, vertical: 2),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          liked
+                                              ? Icons.favorite_rounded
+                                              : Icons.favorite_border_rounded,
+                                          size: 16,
+                                          color: liked
+                                              ? theme.colorScheme.primary
+                                              : AppTheme.textMuted,
+                                        ),
+                                        if (likesCount > 0) ...[
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            '$likesCount',
+                                            style:
+                                                const TextStyle(fontSize: 12),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                ),
                               ],
                             ),
                             if (texto.isNotEmpty) ...[
