@@ -130,6 +130,27 @@ def upload_cbz(service, parent_id: str, cbz_path: Path) -> dict:
     )
 
 
+def replace_file_with_cbz(service, file_id: str, cbz_path: Path) -> dict:
+    """Atualiza o arquivo original in-place para .cbz (evita storageQuotaExceeded no Meu Drive)."""
+    media = MediaFileUpload(
+        str(cbz_path),
+        mimetype="application/vnd.comicbook+zip",
+        resumable=True,
+        chunksize=10 * 1024 * 1024,
+    )
+    return (
+        service.files()
+        .update(
+            fileId=file_id,
+            body={"name": cbz_path.name, "mimeType": "application/vnd.comicbook+zip"},
+            media_body=media,
+            fields="id, name, size",
+            supportsAllDrives=True,
+        )
+        .execute()
+    )
+
+
 def remove_original(service, file_id: str, parent_id: str, permanent: bool) -> str:
     """Move o arquivo original para a lixeira ou desvincula da pasta se não for o dono."""
     if permanent:
@@ -226,11 +247,28 @@ def process_folder(
                     continue
 
                 print(f"[ENVIANDO] {stem}.cbz ({pages} páginas)")
-                uploaded = upload_cbz(service, folder_id, cbz_path)
-                if not uploaded.get("id"):
-                    raise RuntimeError("Upload retornou sem ID.")
+                replaced_in_place = False
+                try:
+                    uploaded = upload_cbz(service, folder_id, cbz_path)
+                    if not uploaded.get("id"):
+                        raise RuntimeError("Upload retornou sem ID.")
+                except HttpError as upload_exc:
+                    err_text = f"{upload_exc} {getattr(upload_exc, 'content', b'')}"
+                    if (
+                        upload_exc.resp.status == 403
+                        and "storageQuotaExceeded" in err_text
+                        and not keep_original
+                    ):
+                        uploaded = replace_file_with_cbz(service, item["id"], cbz_path)
+                        if not uploaded.get("id"):
+                            raise RuntimeError("Atualização in-place retornou sem ID.")
+                        replaced_in_place = True
+                    else:
+                        raise
 
-                if not keep_original:
+                if replaced_in_place:
+                    print(f"[OK] {rel} -> {stem}.cbz (substituído in-place)")
+                elif not keep_original:
                     action = remove_original(
                         service, item["id"], folder_id, permanent=permanent_delete
                     )
@@ -243,9 +281,10 @@ def process_folder(
 
         except HttpError as exc:
             stats["errors"] += 1
+            reason = exc._get_reason() if hasattr(exc, "_get_reason") else str(exc)
             if exc.resp.status in (403, 404):
                 print(
-                    f"[ERRO PERMISSÃO] {rel}: HTTP {exc.resp.status}. "
+                    f"[ERRO PERMISSÃO] {rel}: HTTP {exc.resp.status} ({reason}). "
                     "Verifique se a Service Account tem permissão de Editor na pasta raiz do Drive."
                 )
             else:
