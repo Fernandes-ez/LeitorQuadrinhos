@@ -21,6 +21,7 @@ class _FeedPageState extends State<FeedPage> {
   bool _onlyFollowing = false;
   late Future<List<Map<String, dynamic>>> _postsFuture;
   late Future<Map<String, dynamic>?> _pollFuture;
+  late Future<List<Map<String, dynamic>>> _membersFuture;
 
   Map<String, int> _likeCounts = {};
   Map<String, int> _commentCounts = {};
@@ -38,6 +39,22 @@ class _FeedPageState extends State<FeedPage> {
   void _reload() {
     _postsFuture = _loadPosts();
     _pollFuture = _loadPoll();
+    _membersFuture = _loadMembers();
+  }
+
+  Future<List<Map<String, dynamic>>> _loadMembers() async {
+    try {
+      final rows = await _client
+          .from('perfis')
+          .select('id, nome, avatar_url')
+          .order('nome')
+          .limit(15);
+      return (rows as List<dynamic>)
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+    } catch (_) {
+      return const [];
+    }
   }
 
   Future<List<Map<String, dynamic>>> _loadPosts() async {
@@ -500,6 +517,69 @@ class _FeedPageState extends State<FeedPage> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 88),
           children: [
+            FutureBuilder<List<Map<String, dynamic>>>(
+              future: _membersFuture,
+              builder: (_, snap) {
+                final members = snap.data ?? const [];
+                if (members.isEmpty) return const SizedBox.shrink();
+                return SizedBox(
+                  height: 84,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.only(bottom: 10),
+                    itemCount: members.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 12),
+                    itemBuilder: (_, i) {
+                      final m = members[i];
+                      final mid = m['id'] as String;
+                      final nome = (m['nome'] as String?) ?? 'Membro';
+                      return GestureDetector(
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => PublicProfilePage(
+                              userId: mid,
+                              initialName: nome,
+                            ),
+                          ),
+                        ),
+                        child: SizedBox(
+                          width: 60,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(2),
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: theme.colorScheme.primary
+                                        .withValues(alpha: 0.75),
+                                    width: 1.8,
+                                  ),
+                                ),
+                                child: UserAvatar(
+                                  name: nome,
+                                  avatarUrl: m['avatar_url'] as String?,
+                                  radius: 22,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                nome,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                );
+              },
+            ),
             Row(
               children: [
                 ChoiceChip(
@@ -699,21 +779,25 @@ class _FeedPageState extends State<FeedPage> {
                       _ => 'Post',
                     };
 
-                    return Card(
-                      margin: const EdgeInsets.only(bottom: 12),
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                UserAvatar(
-                                  name: nome,
-                                  avatarUrl: (p['perfis'] as Map?)?['avatar_url']
-                                      as String?,
-                                  radius: 16,
-                                ),
+                    return GestureDetector(
+                      onDoubleTap: () {
+                        if (!liked) _toggleLike(pid);
+                      },
+                      child: Card(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  UserAvatar(
+                                    name: nome,
+                                    avatarUrl: (p['perfis'] as Map?)?['avatar_url']
+                                        as String?,
+                                    radius: 16,
+                                  ),
                                 const SizedBox(width: 10),
                                 Expanded(
                                   child: Column(
@@ -915,7 +999,8 @@ class _FeedPageState extends State<FeedPage> {
                           ],
                         ),
                       ),
-                    );
+                    ),
+                  );
                   }).toList(),
                 );
               },

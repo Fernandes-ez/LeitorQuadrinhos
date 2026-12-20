@@ -116,9 +116,12 @@ class _SagasPageState extends State<SagasPage> {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      SmartCover(
-                        imageDriveId: saga['capa_drive_id'] as String?,
-                        fallbackChapterFileId: _firstChapterFileId(saga),
+                      Hero(
+                        tag: 'saga_cover_${saga['id'] ?? UniqueKey()}',
+                        child: SmartCover(
+                          imageDriveId: saga['capa_drive_id'] as String?,
+                          fallbackChapterFileId: _firstChapterFileId(saga),
+                        ),
                       ),
                       const DecoratedBox(
                         decoration: BoxDecoration(

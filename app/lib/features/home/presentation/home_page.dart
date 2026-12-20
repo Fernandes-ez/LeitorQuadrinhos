@@ -38,6 +38,7 @@ class _HomePageState extends State<HomePage> {
   final _client = Supabase.instance.client;
   final _searchController = TextEditingController();
   int _tabIndex = 0;
+  int _acervoFilter = 0;
 
   late Future<List<Map<String, dynamic>>> _editorasFuture;
   late Future<List<Map<String, dynamic>>> _mangaSagasFuture;
@@ -324,112 +325,120 @@ class _HomePageState extends State<HomePage> {
   @override
   Widget build(BuildContext context) {
     final title = switch (_tabIndex) {
-      0 => 'Acervo • HQs',
-      1 => 'Acervo • Mangás',
-      2 => 'Meus Favoritos',
+      0 => switch (_acervoFilter) {
+          0 => 'Acervo • HQs',
+          1 => 'Acervo • Mangás',
+          _ => 'Meus Favoritos',
+        },
+      1 => 'Feed do Clube',
+      2 => 'Grupos de Chat',
       3 => 'Notificações',
       _ => 'Meu Perfil',
     };
 
     return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 16,
-        title: Row(
-          children: [
-            const ClubEmblem(size: 30),
-            const SizedBox(width: 10),
-            Expanded(child: Text(title, overflow: TextOverflow.ellipsis)),
-          ],
-        ),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: IconButton.outlined(
-              tooltip: 'Feed do Clube',
-              style: IconButton.styleFrom(
-                side: const BorderSide(color: AppTheme.borderHairline),
+      appBar: (_tabIndex == 1 || _tabIndex == 2)
+          ? null
+          : AppBar(
+              titleSpacing: 16,
+              title: Row(
+                children: [
+                  const ClubEmblem(size: 30),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(title, overflow: TextOverflow.ellipsis)),
+                ],
               ),
-              icon: const Icon(Icons.dynamic_feed_rounded, size: 20),
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const FeedPage()),
-              ),
+              actions: [
+                if (widget.perfil.isAdmin)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: IconButton.outlined(
+                      tooltip: 'Painel Admin',
+                      style: IconButton.styleFrom(
+                        side: const BorderSide(color: AppTheme.borderHairline),
+                      ),
+                      icon: const Icon(Icons.admin_panel_settings_outlined,
+                          size: 20),
+                      onPressed: () async {
+                        await Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => const AdminPage()),
+                        );
+                        _refresh();
+                      },
+                    ),
+                  ),
+              ],
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: IconButton.outlined(
-              tooltip: 'Grupos de Chat',
-              style: IconButton.styleFrom(
-                side: const BorderSide(color: AppTheme.borderHairline),
-              ),
-              icon: Badge.count(
-                isLabelVisible: _unreadChatGroups > 0,
-                count: _unreadChatGroups,
-                child: const Icon(Icons.chat_bubble_outline_rounded, size: 20),
-              ),
-              onPressed: () async {
-                await Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const ChatGroupsPage()),
-                );
-                _loadUnreadChat();
-              },
+      body: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 180),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        child: switch (_tabIndex) {
+          0 => KeyedSubtree(
+              key: const ValueKey('tab_acervo'),
+              child: _buildAcervoTab(context),
             ),
-          ),
-          if (widget.perfil.isAdmin)
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: IconButton.outlined(
-                tooltip: 'Painel Admin',
-                style: IconButton.styleFrom(
-                  side: const BorderSide(color: AppTheme.borderHairline),
-                ),
-                icon: const Icon(Icons.admin_panel_settings_outlined, size: 20),
-                onPressed: () async {
-                  await Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const AdminPage()),
-                  );
-                  _refresh();
+          1 => const KeyedSubtree(
+              key: ValueKey('tab_feed'),
+              child: FeedPage(),
+            ),
+          2 => const KeyedSubtree(
+              key: ValueKey('tab_chat'),
+              child: ChatGroupsPage(),
+            ),
+          3 => KeyedSubtree(
+              key: const ValueKey('tab_notifs'),
+              child: NotificationsPage(
+                previousLastSeen: _previousNotifLastSeen,
+                onLoaded: () {
+                  if (mounted && _unreadNotifications > 0) {
+                    setState(() => _unreadNotifications = 0);
+                  }
                 },
               ),
             ),
-        ],
-      ),
-      body: switch (_tabIndex) {
-        0 => _buildExploreTab(context, tipo: 'hq'),
-        1 => _buildExploreTab(context, tipo: 'manga'),
-        2 => const FavoritosPage(),
-        3 => NotificationsPage(
-              previousLastSeen: _previousNotifLastSeen,
-              onLoaded: () {
-                if (mounted && _unreadNotifications > 0) {
-                  setState(() => _unreadNotifications = 0);
-                }
-              },
+          _ => KeyedSubtree(
+              key: const ValueKey('tab_perfil'),
+              child: ProfilePage(perfil: widget.perfil),
             ),
-        _ => ProfilePage(perfil: widget.perfil),
-      },
+        },
+      ),
       bottomNavigationBar: Container(
         decoration: const BoxDecoration(
           border: Border(top: BorderSide(color: AppTheme.borderHairline)),
         ),
         child: NavigationBar(
           selectedIndex: _tabIndex,
-          onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
+          onDestinationSelected: (idx) {
+            final leavingChat = _tabIndex == 2 && idx != 2;
+            setState(() => _tabIndex = idx);
+            if (leavingChat || idx == 2) {
+              _loadUnreadChat();
+            }
+          },
           destinations: [
             const NavigationDestination(
-              icon: Icon(Icons.menu_book_outlined),
-              selectedIcon: Icon(Icons.menu_book_rounded),
-              label: 'HQs',
+              icon: Icon(Icons.collections_bookmark_outlined),
+              selectedIcon: Icon(Icons.collections_bookmark_rounded),
+              label: 'Acervo',
             ),
             const NavigationDestination(
-              icon: Icon(Icons.auto_stories_outlined),
-              selectedIcon: Icon(Icons.auto_stories_rounded),
-              label: 'Mangás',
+              icon: Icon(Icons.dynamic_feed_outlined),
+              selectedIcon: Icon(Icons.dynamic_feed_rounded),
+              label: 'Feed',
             ),
-            const NavigationDestination(
-              icon: Icon(Icons.favorite_outline_rounded),
-              selectedIcon: Icon(Icons.favorite_rounded),
-              label: 'Favoritos',
+            NavigationDestination(
+              icon: Badge.count(
+                isLabelVisible: _unreadChatGroups > 0,
+                count: _unreadChatGroups,
+                child: const Icon(Icons.chat_bubble_outline_rounded),
+              ),
+              selectedIcon: Badge.count(
+                isLabelVisible: _unreadChatGroups > 0,
+                count: _unreadChatGroups,
+                child: const Icon(Icons.chat_bubble_rounded),
+              ),
+              label: 'Chat',
             ),
             NavigationDestination(
               icon: Badge.count(
@@ -452,6 +461,68 @@ class _HomePageState extends State<HomePage> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildAcervoTab(BuildContext context) {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+          child: SizedBox(
+            width: double.infinity,
+            child: SegmentedButton<int>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(
+                  value: 0,
+                  icon: Icon(Icons.menu_book_rounded, size: 16),
+                  label: Text('HQs'),
+                ),
+                ButtonSegment(
+                  value: 1,
+                  icon: Icon(Icons.auto_stories_rounded, size: 16),
+                  label: Text('Mangás'),
+                ),
+                ButtonSegment(
+                  value: 2,
+                  icon: Icon(Icons.favorite_rounded, size: 16),
+                  label: Text('Favoritos'),
+                ),
+              ],
+              selected: {_acervoFilter},
+              onSelectionChanged: (s) {
+                setState(() {
+                  _acervoFilter = s.first;
+                  _searchResults = null;
+                  _selectedEditoraId = null;
+                  _selectedTag = null;
+                  _searchController.clear();
+                });
+              },
+            ),
+          ),
+        ),
+        Expanded(
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 160),
+            child: switch (_acervoFilter) {
+              0 => KeyedSubtree(
+                  key: const ValueKey('acervo_hq'),
+                  child: _buildExploreTab(context, tipo: 'hq'),
+                ),
+              1 => KeyedSubtree(
+                  key: const ValueKey('acervo_manga'),
+                  child: _buildExploreTab(context, tipo: 'manga'),
+                ),
+              _ => const KeyedSubtree(
+                  key: ValueKey('acervo_fav'),
+                  child: FavoritosPage(),
+                ),
+            },
+          ),
+        ),
+      ],
     );
   }
 

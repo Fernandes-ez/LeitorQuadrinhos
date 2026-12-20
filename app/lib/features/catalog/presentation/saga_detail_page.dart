@@ -819,15 +819,18 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
                 ),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(11),
-                  child: SmartCover(
-                    imageDriveId: widget.saga['capa_drive_id'] as String?,
-                    fallbackChapterFileId: () {
-                      final caps =
-                          (widget.saga['capitulos'] as List<dynamic>?) ??
-                              const [];
-                      if (caps.isEmpty) return null;
-                      return (caps.first as Map)['drive_file_id'] as String?;
-                    }(),
+                  child: Hero(
+                    tag: 'saga_cover_${widget.saga['id']}',
+                    child: SmartCover(
+                      imageDriveId: widget.saga['capa_drive_id'] as String?,
+                      fallbackChapterFileId: () {
+                        final caps =
+                            (widget.saga['capitulos'] as List<dynamic>?) ??
+                                const [];
+                        if (caps.isEmpty) return null;
+                        return (caps.first as Map)['drive_file_id'] as String?;
+                      }(),
+                    ),
                   ),
                 ),
               ),

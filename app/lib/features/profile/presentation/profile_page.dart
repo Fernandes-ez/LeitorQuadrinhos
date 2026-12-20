@@ -458,7 +458,15 @@ class _ProfilePageState extends State<ProfilePage> {
           onSelectionChanged: (s) => setState(() => _sectionIndex = s.first),
         ),
         const SizedBox(height: 16),
-        if (_sectionIndex == 0) ...[
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 180),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          child: _sectionIndex == 0
+              ? Column(
+                  key: const ValueKey('profile_sec_0'),
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
           FutureBuilder<_ProfileStats>(
             future: _statsFuture,
             builder: (context, snapshot) {
@@ -574,9 +582,19 @@ class _ProfilePageState extends State<ProfilePage> {
             const SizedBox(height: 12),
             ClubBadgesSection(userId: uid),
           ],
-        ] else if (_sectionIndex == 1) ...[
-          if (uid != null) UserPostsSection(userId: uid, canDelete: true),
-        ] else ...[
+                  ],
+                )
+              : _sectionIndex == 1
+                  ? KeyedSubtree(
+                      key: const ValueKey('profile_sec_1'),
+                      child: uid != null
+                          ? UserPostsSection(userId: uid, canDelete: true)
+                          : const SizedBox.shrink(),
+                    )
+                  : Column(
+                      key: const ValueKey('profile_sec_2'),
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
           Card(
             child: Column(
               children: [
@@ -643,6 +661,8 @@ class _ProfilePageState extends State<ProfilePage> {
             label: const Text('Sair da conta'),
           ),
         ],
+                ),
+        ),
       ],
     );
   }
