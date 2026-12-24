@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -13,6 +13,7 @@ import '../data/comic_reader_service.dart';
 import 'chapter_comments_sheet.dart';
 import 'pdf_viewer_builder_stub.dart'
     if (dart.library.io) 'pdf_viewer_builder_io.dart' as pdf_builder;
+import 'webtoon_view.dart';
 
 enum ReaderMode { single, doublePage, webtoon }
 
@@ -24,21 +25,41 @@ class ReaderPage extends StatefulWidget {
     super.key,
     required this.capitulo,
     this.nextCapitulo,
+    this.fila,
     this.initialPage,
+    @visibleForTesting this.service,
   });
 
   final Map<String, dynamic> capitulo;
   final Map<String, dynamic>? nextCapitulo;
+
+  /// Sequência de um guia de leitura. Quando presente, define o próximo capítulo.
+  final List<Map<String, dynamic>>? fila;
+  final ComicReaderService? service;
   final int? initialPage;
 
   @override
   State<ReaderPage> createState() => _ReaderPageState();
 }
 
+/// Capítulo que vem depois de [capituloId] na [fila], ou nulo no fim dela.
+@visibleForTesting
+Map<String, dynamic>? nextInQueue(
+  List<Map<String, dynamic>> fila,
+  String capituloId,
+) {
+  final index = fila.indexWhere((c) => c['id'] == capituloId);
+  if (index < 0 || index + 1 >= fila.length) return null;
+  return fila[index + 1];
+}
+
+/// Página inicial que significa "a última", seja qual for o total.
+const _lastPage = 1 << 30;
+
 class _ReaderPageState extends State<ReaderPage> {
-  final _service = ComicReaderService();
+  late final _service = widget.service ?? ComicReaderService();
   final _pdfController = PdfViewerController();
-  final _webtoonController = ScrollController();
+  final _webtoonKey = GlobalKey<WebtoonViewState>();
   PageController? _pageController;
   PageController? _doublePageController;
 
@@ -48,6 +69,12 @@ class _ReaderPageState extends State<ReaderPage> {
 
   LoadedComic? _comic;
   Map<String, dynamic>? _resolvedNextCapitulo;
+  Map<String, dynamic>? _previousCapitulo;
+
+  /// Quanto a pessoa puxou além da primeira (negativo) ou da última página.
+  final _edgePull = ValueNotifier<double>(0);
+  static const _edgePullThreshold = 90.0;
+
   String? _error;
   double _progress = 0;
   int _currentPage = 1; // 1-indexed
@@ -71,7 +98,13 @@ class _ReaderPageState extends State<ReaderPage> {
   bool _showControls = true;
   bool _isZoomed = false;
   bool _promptedCompletion = false;
-  bool _isProgrammaticWebtoonJump = false;
+  bool _finished = false;
+  bool _isProgrammaticJump = false;
+  int? _pdfJumpTarget;
+  bool _tallPages = false;
+  ReaderMode? _controllersMode;
+  DateTime _lastWheelEvent = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastWheelTurn = DateTime.fromMillisecondsSinceEpoch(0);
   ReaderMode? _modeOverride = _cachedPreferredMode;
   bool _isRtl = _cachedPreferredRtl;
   bool _tapZonesEnabled = true;
@@ -90,8 +123,13 @@ class _ReaderPageState extends State<ReaderPage> {
   @override
   void initState() {
     super.initState();
-    _resolvedNextCapitulo = widget.nextCapitulo;
-    _webtoonController.addListener(_onWebtoonScroll);
+    _resolvedNextCapitulo = widget.fila == null
+        ? widget.nextCapitulo
+        : nextInQueue(widget.fila!, _capituloId);
+    if (widget.fila != null) {
+      _previousCapitulo =
+          nextInQueue(widget.fila!.reversed.toList(), _capituloId);
+    }
     _loadPreferredMode();
     _load();
   }
@@ -188,42 +226,10 @@ class _ReaderPageState extends State<ReaderPage> {
           .catchError((_) {});
     }
     _persistProgress();
-    _webtoonController.removeListener(_onWebtoonScroll);
+    _edgePull.dispose();
     _pageController?.dispose();
     _doublePageController?.dispose();
-    _webtoonController.dispose();
     super.dispose();
-  }
-
-  void _onWebtoonScroll() {
-    if (!mounted ||
-        _totalPages <= 0 ||
-        !_webtoonController.hasClients ||
-        _isProgrammaticWebtoonJump) {
-      return;
-    }
-    final pos = _webtoonController.position;
-    if (pos.maxScrollExtent <= 0) return;
-
-    final ratio = (pos.pixels / pos.maxScrollExtent).clamp(0.0, 1.0);
-    final atBottom = pos.pixels >= pos.maxScrollExtent - 60;
-    final estimated = atBottom
-        ? _totalPages
-        : (1 + (ratio * (_totalPages - 1)).round()).clamp(1, _totalPages);
-
-    // Evita que a expansão de imagens recém-decodificadas faça a barra pular para trás/frente
-    final dir = pos.userScrollDirection;
-    if (dir == ScrollDirection.reverse && estimated < _currentPage) return;
-    if (dir == ScrollDirection.forward && estimated > _currentPage) return;
-
-    if (estimated != _currentPage) {
-      setState(() => _currentPage = estimated);
-      if (atBottom) {
-        _persistProgress();
-      }
-    } else if (atBottom && !_promptedCompletion) {
-      _persistProgress();
-    }
   }
 
   Future<void> _load() async {
@@ -247,14 +253,14 @@ class _ReaderPageState extends State<ReaderPage> {
             setState(() => _error = 'Nenhuma imagem encontrada neste arquivo.');
             return;
           }
-          final initial = (widget.initialPage ?? savedPage).clamp(1, book.pageCount);
+          final initial = _initialPage(savedPage, book.pageCount);
+          final tallPages = await _hasTallPages(book);
+          if (!mounted) return;
           book.getPageSync(initial - 1);
           book.prewarmAround(initial - 1);
-          _pageController = PageController(initialPage: initial - 1);
-          _doublePageController =
-              PageController(initialPage: (initial - 1) ~/ 2);
           setState(() {
             _comic = comic;
+            _tallPages = tallPages;
             _currentPage = initial;
             _totalPages = book.pageCount;
             _bookmarks = bookmarks;
@@ -262,13 +268,13 @@ class _ReaderPageState extends State<ReaderPage> {
         case PdfComic():
           setState(() {
             _comic = comic;
-            _currentPage = (widget.initialPage ?? savedPage).clamp(1, 9999);
+            _currentPage = widget.initialPage ?? savedPage;
             _bookmarks = bookmarks;
           });
       }
 
       var next = _resolvedNextCapitulo;
-      if (next == null) {
+      if (next == null && widget.fila == null) {
         final sagaId = widget.capitulo['saga_id'] as String?;
         final numero = widget.capitulo['numero'];
         if (sagaId != null && numero != null) {
@@ -288,6 +294,7 @@ class _ReaderPageState extends State<ReaderPage> {
           } catch (_) {}
         }
       }
+      _loadPreviousChapter();
       if (next != null) {
         _service.prefetchChapter(
           capituloId: next['id'] as String,
@@ -299,22 +306,185 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
+  Future<void> _loadPreviousChapter() async {
+    final sagaId = widget.capitulo['saga_id'] as String?;
+    final numero = widget.capitulo['numero'];
+    if (widget.fila != null || sagaId == null || numero == null) return;
+    try {
+      final row = await Supabase.instance.client
+          .from('capitulos')
+          .select()
+          .eq('saga_id', sagaId)
+          .lt('numero', numero)
+          .order('numero', ascending: false)
+          .limit(1)
+          .maybeSingle();
+      if (row != null && mounted) {
+        setState(() => _previousCapitulo = Map<String, dynamic>.from(row));
+      }
+    } catch (_) {
+      // Sem conexão, só não há atalho para o capítulo anterior.
+    }
+  }
+
+  /// Um capítulo salvo na última página recomeça do início ao ser reaberto.
+  int _initialPage(int savedPage, int total) {
+    final requested = widget.initialPage;
+    if (requested != null) return requested.clamp(1, total);
+    return savedPage >= total ? 1 : savedPage.clamp(1, total);
+  }
+
+  /// Tiras verticais (webtoon/manhwa) são bem mais altas que uma página comum.
+  Future<bool> _hasTallPages(LazyCbzBook book) async {
+    try {
+      final bytes = await book.getPage(book.pageCount ~/ 2);
+      final completer = Completer<ui.Image>();
+      ui.decodeImageFromList(bytes, completer.complete);
+      final image = await completer.future.timeout(const Duration(seconds: 3));
+      final tall = image.height >= image.width * 1.8;
+      image.dispose();
+      return tall;
+    } catch (_) {
+      return false;
+    }
+  }
+
   void _persistProgress() {
     if (_totalPages <= 0) return;
     _service.saveProgress(
       capituloId: _capituloId,
       paginaAtual: _currentPage,
-      totalPaginas: _totalPages,
+      // O serviço conclui quando a página alcança o total. Enviar o total só
+      // depois de ler até o fim evita que um salto para a última página conclua.
+      totalPaginas: _finished ? _currentPage : 0,
     );
-    if (_totalPages > 1 &&
-        _currentPage >= _totalPages &&
-        !_promptedCompletion &&
-        mounted) {
-      _promptedCompletion = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _showCompletionPrompt();
-      });
+  }
+
+  /// Marca como lido. Só é chamado quando a pessoa chega ao fim lendo,
+  /// nunca por um salto da barra, da grade ou de um marcador.
+  void _completeChapter({bool prompt = true}) {
+    if (_totalPages <= 0) return;
+    if (!_finished) {
+      _finished = true;
+      _currentPage = _totalPages;
+      _persistProgress();
     }
+    if (!prompt || _promptedCompletion) return;
+    _promptedCompletion = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _showCompletionPrompt();
+    });
+  }
+
+  void _onPageTurned() {
+    if (!_isProgrammaticJump && _currentPage >= _totalPages) {
+      // Sem aviso aqui: ele cobriria a última página antes de ser lida.
+      _completeChapter(prompt: false);
+    } else {
+      _persistProgress();
+    }
+  }
+
+  void _openNextChapter(Map<String, dynamic> next) {
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(
+        builder: (_) => ReaderPage(capitulo: next, fila: widget.fila),
+      ),
+    );
+  }
+
+  /// Volta para a última página do capítulo anterior, como em uma leitura contínua.
+  void _openPreviousChapter(Map<String, dynamic> previous) {
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(
+        builder: (_) => ReaderPage(
+          capitulo: previous,
+          fila: widget.fila,
+          initialPage: _lastPage,
+        ),
+      ),
+    );
+  }
+
+  bool _onEdgeScroll(ScrollNotification notification) {
+    if (notification.depth != 0) return false;
+    if (notification is ScrollStartNotification) {
+      _edgePull.value = 0;
+    } else if (notification is OverscrollNotification &&
+        notification.dragDetails != null) {
+      _edgePull.value += notification.overscroll;
+    } else if (notification is ScrollUpdateNotification) {
+      final metrics = notification.metrics;
+      if (notification.dragDetails != null) {
+        // Com rolagem elástica (iOS), o excesso aparece na própria posição.
+        _edgePull.value = metrics.outOfRange
+            ? metrics.pixels -
+                metrics.pixels
+                    .clamp(metrics.minScrollExtent, metrics.maxScrollExtent)
+            : 0;
+      }
+    } else if (notification is ScrollEndNotification) {
+      final pull = _edgePull.value;
+      _edgePull.value = 0;
+      if (pull.abs() >= _edgePullThreshold) _onEdgePulled(forward: pull > 0);
+    }
+    return false;
+  }
+
+  void _onEdgePulled({required bool forward}) {
+    final target = forward ? _resolvedNextCapitulo : _previousCapitulo;
+    if (forward) {
+      _promptedCompletion = false;
+      _completeChapter(prompt: target == null);
+    }
+    if (target == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      forward ? _openNextChapter(target) : _openPreviousChapter(target);
+    });
+  }
+
+  Widget _buildEdgePullHint() {
+    return ValueListenableBuilder<double>(
+      valueListenable: _edgePull,
+      builder: (context, pull, _) {
+        if (pull.abs() < 12) return const SizedBox.shrink();
+        final forward = pull > 0;
+        final target = forward ? _resolvedNextCapitulo : _previousCapitulo;
+        final armed = pull.abs() >= _edgePullThreshold;
+        final label = target == null
+            ? (forward ? 'Este é o último capítulo' : 'Este é o primeiro capítulo')
+            : armed
+                ? 'Solte para abrir'
+                : (forward
+                    ? 'Puxe para o próximo capítulo'
+                    : 'Puxe para o capítulo anterior');
+        return IgnorePointer(
+          child: Align(
+            alignment: const Alignment(0, 0.7),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: armed && target != null
+                    ? Theme.of(context).colorScheme.primary
+                    : Colors.black87,
+                borderRadius: BorderRadius.circular(24),
+              ),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                child: Text(
+                  label,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _saveSagaReaction(int nota) async {
@@ -378,7 +548,10 @@ class _ReaderPageState extends State<ReaderPage> {
                 ],
               ),
               const SizedBox(height: 16),
-              Row(
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                spacing: 8,
+                runSpacing: 8,
                 children: [
                   OutlinedButton.icon(
                     onPressed: () {
@@ -392,16 +565,11 @@ class _ReaderPageState extends State<ReaderPage> {
                     icon: const Icon(Icons.forum_outlined, size: 18),
                     label: const Text('Comentários'),
                   ),
-                  const Spacer(),
                   if (next != null)
                     FilledButton.icon(
                       onPressed: () {
                         Navigator.of(ctx).pop();
-                        Navigator.of(context).pushReplacement(
-                          MaterialPageRoute(
-                            builder: (_) => ReaderPage(capitulo: next),
-                          ),
-                        );
+                        _openNextChapter(next);
                       },
                       icon: const Icon(Icons.arrow_forward_rounded, size: 18),
                       label: const Text('Próximo capítulo'),
@@ -481,21 +649,18 @@ class _ReaderPageState extends State<ReaderPage> {
     setState(() => _currentPage = page);
     final comic = _comic;
     if (comic is PdfComic) {
+      _pdfJumpTarget = page;
       _pdfController.jumpToPage(page);
-    } else if (mode == ReaderMode.single) {
-      _pageController?.jumpToPage(page - 1);
-    } else if (mode == ReaderMode.doublePage) {
-      _doublePageController?.jumpToPage((page - 1) ~/ 2);
     } else if (mode == ReaderMode.webtoon) {
-      if (_webtoonController.hasClients && _totalPages > 1) {
-        final max = _webtoonController.position.maxScrollExtent;
-        final target = ((page - 1) / (_totalPages - 1)) * max;
-        _isProgrammaticWebtoonJump = true;
-        _webtoonController.jumpTo(target.clamp(0.0, max));
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          _isProgrammaticWebtoonJump = false;
-        });
+      _webtoonKey.currentState?.jumpToPage(page);
+    } else {
+      _isProgrammaticJump = true;
+      if (mode == ReaderMode.single) {
+        _pageController?.jumpToPage(page - 1);
+      } else {
+        _doublePageController?.jumpToPage((page - 1) ~/ 2);
       }
+      _isProgrammaticJump = false;
     }
     _persistProgress();
   }
@@ -546,6 +711,7 @@ class _ReaderPageState extends State<ReaderPage> {
       }
       return _modeOverride!;
     }
+    if (_tallPages) return ReaderMode.webtoon;
     final size = MediaQuery.sizeOf(context);
     return size.width >= 840 && size.width > size.height
         ? ReaderMode.doublePage
@@ -561,172 +727,305 @@ class _ReaderPageState extends State<ReaderPage> {
 
     return Scaffold(
       backgroundColor: Colors.black,
-      body: Stack(
-        children: [
-          if (_error != null)
-            Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
+      body: Focus(
+        autofocus: true,
+        onKeyEvent: (_, event) => _handleKey(event, mode),
+        child: Stack(
+          children: [
+            if (_error != null)
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.error_outline_rounded,
+                          size: 48, color: Colors.redAccent),
+                      const SizedBox(height: 12),
+                      Text(
+                        _error!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.white),
+                      ),
+                      const SizedBox(height: 16),
+                      FilledButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        child: const Text('Voltar'),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            else if (comic == null)
+              Center(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.error_outline_rounded,
-                        size: 48, color: Colors.redAccent),
+                    SizedBox(
+                      width: 220,
+                      child: LinearProgressIndicator(
+                        value: _progress > 0 && _progress < 1 ? _progress : null,
+                      ),
+                    ),
                     const SizedBox(height: 12),
                     Text(
-                      _error!,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.white),
-                    ),
-                    const SizedBox(height: 16),
-                    FilledButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      child: const Text('Voltar'),
+                      _progress < 0
+                          ? 'Baixando...'
+                          : _progress < 1
+                              ? 'Baixando... ${(_progress * 100).toStringAsFixed(0)}%'
+                              : 'Abrindo arquivo...',
+                      style: const TextStyle(color: Colors.white70),
                     ),
                   ],
                 ),
-              ),
-            )
-          else if (comic == null)
-            Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SizedBox(
-                    width: 220,
-                    child: LinearProgressIndicator(
-                      value: _progress > 0 && _progress < 1 ? _progress : null,
-                    ),
+              )
+            else
+              switch (comic) {
+                CbzComic(:final book) =>
+                  NotificationListener<ScrollNotification>(
+                    onNotification: _onEdgeScroll,
+                    child: _buildCbzView(book, mode),
                   ),
-                  const SizedBox(height: 12),
-                  Text(
-                    _progress < 0
-                        ? 'Baixando...'
-                        : _progress < 1
-                            ? 'Baixando... ${(_progress * 100).toStringAsFixed(0)}%'
-                            : 'Abrindo arquivo...',
-                    style: const TextStyle(color: Colors.white70),
-                  ),
-                ],
-              ),
-            )
-          else
-            switch (comic) {
-              CbzComic(:final book) => _buildCbzView(book, mode),
-              PdfComic(:final bytes, :final localPath) =>
-                _buildPdfView(bytes, localPath, mode),
-            },
+                PdfComic(:final bytes, :final localPath) =>
+                  _buildPdfView(bytes, localPath, mode),
+              },
 
-          if (_dimmerOpacity > 0.01)
-            Positioned.fill(
-              child: IgnorePointer(
-                child: ColoredBox(
-                  color: Colors.black.withValues(alpha: _dimmerOpacity),
+            Positioned.fill(child: _buildEdgePullHint()),
+
+            if (comic == null && _error == null)
+              const Positioned(
+                top: 0,
+                left: 0,
+                child: SafeArea(child: BackButton(color: Colors.white)),
+              ),
+
+            if (_dimmerOpacity > 0.01)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: ColoredBox(
+                    color: Colors.black.withValues(alpha: _dimmerOpacity),
+                  ),
                 ),
               ),
-            ),
 
-          if (comic != null)
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              child: IgnorePointer(
-                ignoring: !_showControls,
-                child: AnimatedOpacity(
-                  opacity: _showControls ? 1.0 : 0.0,
-                  duration: const Duration(milliseconds: 180),
-                  child: AppBar(
-                    backgroundColor: Colors.black.withValues(alpha: 0.78),
-                    title: Text(_titulo, overflow: TextOverflow.ellipsis),
-                    actions: [
-                      if (comic is CbzComic)
+            if (comic != null &&
+                _showControls &&
+                mode != ReaderMode.webtoon &&
+                MediaQuery.sizeOf(context).width >= 840) ...[
+              _buildSideButton(mode, left: true),
+              _buildSideButton(mode, left: false),
+            ],
+
+            if (comic != null)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: IgnorePointer(
+                  ignoring: !_showControls,
+                  child: AnimatedOpacity(
+                    opacity: _showControls ? 1.0 : 0.0,
+                    duration: const Duration(milliseconds: 180),
+                    child: AppBar(
+                      backgroundColor: Colors.black.withValues(alpha: 0.78),
+                      title: Text(_titulo, overflow: TextOverflow.ellipsis),
+                      actions: [
+                        if (comic is CbzComic)
+                          IconButton(
+                            tooltip: 'Grade de páginas',
+                            icon: const Icon(Icons.grid_view_rounded),
+                            onPressed: () =>
+                                _showThumbnailsSheet(comic.book, mode),
+                          ),
                         IconButton(
-                          tooltip: 'Grade de páginas',
-                          icon: const Icon(Icons.grid_view_rounded),
-                          onPressed: () =>
-                              _showThumbnailsSheet(comic.book, mode),
-                        ),
-                      IconButton(
-                        tooltip: 'Comentários',
-                        icon: const Icon(Icons.forum_outlined),
-                        onPressed: () => showChapterCommentsSheet(
-                          context,
-                          capituloId: _capituloId,
-                          capituloTitulo: _titulo,
-                          allowSpoilers:
-                              _totalPages > 0 && _currentPage >= _totalPages,
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Marcar página',
-                        icon: Icon(
-                          _bookmarks.contains(_currentPage)
-                              ? Icons.bookmark_rounded
-                              : Icons.bookmark_border_rounded,
-                        ),
-                        onPressed: _toggleBookmark,
-                      ),
-                      IconButton(
-                        tooltip: 'Configurações do leitor',
-                        icon: const Icon(Icons.tune_rounded),
-                        onPressed: () => _showReaderSettingsSheet(mode, isPdf),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-
-          if (comic != null && _totalPages > 0)
-            Positioned(
-              bottom: 0,
-              left: 0,
-              right: 0,
-              child: IgnorePointer(
-                ignoring: !_showControls,
-                child: AnimatedOpacity(
-                  opacity: _showControls ? 1.0 : 0.0,
-                  duration: const Duration(milliseconds: 180),
-                  child: Container(
-                color: Colors.black.withValues(alpha: 0.75),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                child: SafeArea(
-                  top: false,
-                  child: Row(
-                    children: [
-                      Text(
-                        '$_currentPage / $_totalPages',
-                        style: theme.textTheme.bodyMedium
-                            ?.copyWith(color: Colors.white),
-                      ),
-                      Expanded(
-                        child: Directionality(
-                          textDirection:
-                              (_isRtl && !isPdf && mode != ReaderMode.webtoon)
-                                  ? TextDirection.rtl
-                                  : TextDirection.ltr,
-                          child: Slider(
-                            value: _currentPage.clamp(1, _totalPages).toDouble(),
-                            min: 1,
-                            max: _totalPages.toDouble(),
-                            divisions: _totalPages > 1 ? _totalPages - 1 : null,
-                            onChanged: (val) => _jumpToPage(val.round(), mode),
-                            onChangeEnd: (_) => _persistProgress(),
+                          tooltip: 'Comentários',
+                          icon: const Icon(Icons.forum_outlined),
+                          onPressed: () => showChapterCommentsSheet(
+                            context,
+                            capituloId: _capituloId,
+                            capituloTitulo: _titulo,
+                            allowSpoilers:
+                                _totalPages > 0 && _currentPage >= _totalPages,
                           ),
                         ),
-                      ),
-                    ],
+                        IconButton(
+                          tooltip: 'Marcar página',
+                          icon: Icon(
+                            _bookmarks.contains(_currentPage)
+                                ? Icons.bookmark_rounded
+                                : Icons.bookmark_border_rounded,
+                          ),
+                          onPressed: _toggleBookmark,
+                        ),
+                        IconButton(
+                          tooltip: 'Configurações do leitor',
+                          icon: const Icon(Icons.tune_rounded),
+                          onPressed: () => _showReaderSettingsSheet(mode, isPdf),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
+
+            if (comic != null && _totalPages > 0)
+              Positioned(
+                bottom: 0,
+                left: 0,
+                right: 0,
+                child: IgnorePointer(
+                  ignoring: !_showControls,
+                  child: AnimatedOpacity(
+                    opacity: _showControls ? 1.0 : 0.0,
+                    duration: const Duration(milliseconds: 180),
+                    child: Container(
+                  color: Colors.black.withValues(alpha: 0.75),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  child: SafeArea(
+                    top: false,
+                    child: Row(
+                      children: [
+                        Text(
+                          '$_currentPage / $_totalPages',
+                          style: theme.textTheme.bodyMedium
+                              ?.copyWith(color: Colors.white),
+                        ),
+                        Expanded(
+                          child: Directionality(
+                            textDirection:
+                                (_isRtl && !isPdf && mode != ReaderMode.webtoon)
+                                    ? TextDirection.rtl
+                                    : TextDirection.ltr,
+                            child: Slider(
+                              value: _currentPage.clamp(1, _totalPages).toDouble(),
+                              min: 1,
+                              max: _totalPages.toDouble(),
+                              divisions: _totalPages > 1 ? _totalPages - 1 : null,
+                              onChanged: (val) => _jumpToPage(val.round(), mode),
+                              onChangeEnd: (_) => _persistProgress(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                  ),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
+  }
+
+  Widget _buildSideButton(ReaderMode mode, {required bool left}) {
+    final rtl = _isRtl && _comic is! PdfComic;
+    final forward = left == rtl;
+    return Positioned(
+      left: left ? 12 : null,
+      right: left ? null : 12,
+      top: 0,
+      bottom: 0,
+      child: Center(
+        child: IconButton(
+          tooltip: forward ? 'Próxima página' : 'Página anterior',
+          style: IconButton.styleFrom(
+            backgroundColor: Colors.black.withValues(alpha: 0.7),
+            foregroundColor: Colors.white,
+            fixedSize: const Size(48, 48),
+          ),
+          icon: Icon(
+            left ? Icons.chevron_left_rounded : Icons.chevron_right_rounded,
+            size: 30,
+          ),
+          onPressed: () => _stepPage(forward ? 1 : -1, mode),
+        ),
+      ),
+    );
+  }
+
+  KeyEventResult _handleKey(KeyEvent event, ReaderMode mode) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    // Não rouba teclas do campo de comentário no fim do capítulo.
+    if (FocusManager.instance.primaryFocus?.context?.widget is EditableText) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.escape) {
+      Navigator.of(context).maybePop();
+      return KeyEventResult.handled;
+    }
+    if (_comic == null) return KeyEventResult.ignored;
+
+    final shift = HardwareKeyboard.instance.isShiftPressed;
+    final back = key == LogicalKeyboardKey.pageUp ||
+        key == LogicalKeyboardKey.arrowUp ||
+        (key == LogicalKeyboardKey.space && shift);
+    final forward = key == LogicalKeyboardKey.pageDown ||
+        key == LogicalKeyboardKey.arrowDown ||
+        (key == LogicalKeyboardKey.space && !shift);
+
+    if (mode == ReaderMode.webtoon && _comic is CbzComic) {
+      if (!back && !forward) return KeyEventResult.ignored;
+      final arrow = key == LogicalKeyboardKey.arrowUp ||
+          key == LogicalKeyboardKey.arrowDown;
+      final amount = arrow ? 0.25 : 0.85;
+      _webtoonKey.currentState?.scrollByViewport(back ? -amount : amount);
+      return KeyEventResult.handled;
+    }
+
+    final int delta;
+    if (key == LogicalKeyboardKey.arrowRight ||
+        key == LogicalKeyboardKey.arrowLeft) {
+      final right = key == LogicalKeyboardKey.arrowRight;
+      final rtl = _isRtl && _comic is! PdfComic;
+      delta = right != rtl ? 1 : -1;
+    } else if (back || forward) {
+      delta = back ? -1 : 1;
+    } else {
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyDownEvent) _stepPage(delta, mode);
+    return KeyEventResult.handled;
+  }
+
+  void _handleWheel(PointerSignalEvent event, ReaderMode mode) {
+    if (event is! PointerScrollEvent ||
+        _isZoomed ||
+        event.scrollDelta.dy.abs() < 4 ||
+        HardwareKeyboard.instance.isControlPressed) {
+      return;
+    }
+    // Um gesto no touchpad gera dezenas de eventos; vira só uma página por gesto.
+    final now = DateTime.now();
+    final sameGesture =
+        now.difference(_lastWheelEvent) < const Duration(milliseconds: 80);
+    _lastWheelEvent = now;
+    if (sameGesture ||
+        now.difference(_lastWheelTurn) < const Duration(milliseconds: 250)) {
+      return;
+    }
+    _lastWheelTurn = now;
+    _stepPage(event.scrollDelta.dy > 0 ? 1 : -1, mode);
+  }
+
+  /// Recria os controladores ao mudar de modo (inclusive ao girar a tela),
+  /// para continuar na página atual e não na página em que o capítulo abriu.
+  void _syncControllers(ReaderMode mode) {
+    if (_controllersMode == mode) return;
+    _controllersMode = mode;
+    final old = [_pageController, _doublePageController];
+    _pageController =
+        PageController(initialPage: _currentPage - 1, keepPage: false);
+    _doublePageController =
+        PageController(initialPage: (_currentPage - 1) ~/ 2, keepPage: false);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final controller in old) {
+        controller?.dispose();
+      }
+    });
   }
 
   Widget _buildPdfView(Uint8List bytes, String? localPath, ReaderMode mode) {
@@ -752,15 +1051,23 @@ class _ReaderPageState extends State<ReaderPage> {
           }
           if (!_pdfInitialJumped) {
             _pdfInitialJumped = true;
-            if (_currentPage > 1 && _currentPage <= total) {
+            setState(() => _currentPage = _initialPage(_currentPage, total));
+            if (_currentPage > 1) {
+              _pdfJumpTarget = _currentPage;
               _pdfController.jumpToPage(_currentPage);
             }
           }
         },
         onPageChanged: (newPage) {
           if (!mounted || newPage == _currentPage) return;
+          final jumped = newPage == _pdfJumpTarget;
+          _pdfJumpTarget = null;
           setState(() => _currentPage = newPage);
-          _persistProgress();
+          if (jumped) {
+            _persistProgress();
+          } else {
+            _onPageTurned();
+          }
         },
       ),
     );
@@ -828,7 +1135,10 @@ class _ReaderPageState extends State<ReaderPage> {
             ],
           ),
           const SizedBox(height: 16),
-          Row(
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            spacing: 8,
+            runSpacing: 8,
             children: [
               OutlinedButton.icon(
                 onPressed: () => showChapterCommentsSheet(
@@ -839,15 +1149,11 @@ class _ReaderPageState extends State<ReaderPage> {
                 icon: const Icon(Icons.forum_outlined, size: 18),
                 label: const Text('Comentários'),
               ),
-              const Spacer(),
               if (next != null)
                 FilledButton.icon(
                   onPressed: () {
-                    Navigator.of(context).pushReplacement(
-                      MaterialPageRoute(
-                        builder: (_) => ReaderPage(capitulo: next),
-                      ),
-                    );
+                    _completeChapter(prompt: false);
+                    _openNextChapter(next);
                   },
                   icon: const Icon(Icons.arrow_forward_rounded, size: 18),
                   label: const Text('Próximo capítulo'),
@@ -862,38 +1168,48 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   Widget _buildCbzView(LazyCbzBook book, ReaderMode mode) {
+    _syncControllers(mode);
     if (mode == ReaderMode.webtoon) {
       return GestureDetector(
         onTap: () => _setControlsVisible(!_showControls),
         child: InteractiveViewer(
           minScale: 1.0,
           maxScale: 3.0,
-          child: ListView.builder(
-            key: PageStorageKey('webtoon_$_capituloId'),
-            controller: _webtoonController,
-            cacheExtent: 1500,
-            itemCount: book.pageCount + 1,
-            itemBuilder: (context, index) {
-              if (index == book.pageCount) {
-                return _buildWebtoonEndFooter(context);
-              }
-              return _LazyCbzImage(
-                key: ValueKey('cbz_${_capituloId}_webtoon_$index'),
-                book: book,
-                index: index,
-                fit: BoxFit.fitWidth,
-                placeholderHeight: 520,
-              );
+          // A roda do mouse só rola; o zoom fica com Ctrl + roda ou pinça.
+          scaleFactor: double.infinity,
+          child: WebtoonView(
+            key: _webtoonKey,
+            pageCount: book.pageCount,
+            initialPage: _currentPage,
+            onPageChanged: (page) => setState(() => _currentPage = page),
+            onReachedEnd: () {
+              if (!_finished) setState(() => _completeChapter(prompt: false));
             },
+            footer: _buildWebtoonEndFooter(context),
+            pageBuilder: (context, index, placeholderHeight, onReady) =>
+                _LazyCbzImage(
+              book: book,
+              index: index,
+              fit: BoxFit.fitWidth,
+              placeholderHeight: placeholderHeight,
+              onReady: onReady,
+            ),
           ),
         ),
       );
     }
 
+    return Listener(
+      onPointerSignal: (event) => _handleWheel(event, mode),
+      child: _buildPagedView(book, mode),
+    );
+  }
+
+  Widget _buildPagedView(LazyCbzBook book, ReaderMode mode) {
     if (mode == ReaderMode.doublePage) {
       final spreadCount = (book.pageCount / 2).ceil();
       return PageView.builder(
-        key: PageStorageKey('double_$_capituloId'),
+        key: ValueKey('double_$_capituloId'),
         controller: _doublePageController,
         reverse: _isRtl,
         physics: _isZoomed
@@ -907,7 +1223,7 @@ class _ReaderPageState extends State<ReaderPage> {
                 isLastSpread ? book.pageCount : (spreadIdx * 2) + 1;
             _isZoomed = false;
           });
-          _persistProgress();
+          _onPageTurned();
         },
         itemBuilder: (context, spreadIdx) {
           final leftIdx = spreadIdx * 2;
@@ -929,7 +1245,8 @@ class _ReaderPageState extends State<ReaderPage> {
                 )
               : const Spacer();
           return _FocalZoomContainer(
-            onSingleTap: () => setState(() => _showControls = !_showControls),
+            active: spreadIdx == (_currentPage - 1) ~/ 2,
+            onTapPosition: (dx, width) => _handleTapZone(dx, width, mode),
             onZoomChanged: (z) {
               if (_isZoomed != z) setState(() => _isZoomed = z);
             },
@@ -961,6 +1278,7 @@ class _ReaderPageState extends State<ReaderPage> {
     }
 
     return PageView.builder(
+      key: ValueKey('single_$_capituloId'),
       controller: _pageController,
       reverse: _isRtl,
       allowImplicitScrolling: true,
@@ -974,11 +1292,12 @@ class _ReaderPageState extends State<ReaderPage> {
           _currentPage = v.pageIdx + 1;
           _isZoomed = false;
         });
-        _persistProgress();
+        _onPageTurned();
       },
       itemBuilder: (context, index) {
         final v = virtualPages[index];
         return _FocalZoomContainer(
+          active: v.pageIdx == _currentPage - 1,
           onTapPosition: (dx, width) => _handleTapZone(dx, width, mode),
           onZoomChanged: (z) {
             if (_isZoomed != z) setState(() => _isZoomed = z);
@@ -1009,7 +1328,11 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   void _handleTapZone(double dx, double width, ReaderMode mode) {
-    if (!_tapZonesEnabled || width <= 0 || mode == ReaderMode.webtoon) {
+    // Com zoom, tocar na borda não troca de página: a pessoa está movendo a imagem.
+    if (!_tapZonesEnabled ||
+        _isZoomed ||
+        width <= 0 ||
+        mode == ReaderMode.webtoon) {
       _setControlsVisible(!_showControls);
       return;
     }
@@ -1023,7 +1346,31 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
+  bool _isAtLastPage(ReaderMode mode) {
+    if (_totalPages <= 0 || _currentPage < _totalPages) return false;
+    final ctrl = _pageController;
+    if (mode != ReaderMode.single ||
+        !_splitDoublePages ||
+        ctrl == null ||
+        !ctrl.hasClients) {
+      return true;
+    }
+    // Uma página larga dividida ocupa duas posições.
+    final halves = _landscapePages.values.where((wide) => wide).length;
+    return (ctrl.page?.round() ?? 0) >= _totalPages + halves - 1;
+  }
+
   void _stepPage(int delta, ReaderMode mode) {
+    if (delta > 0 && _isAtLastPage(mode)) {
+      // Avançar a partir da última página também conclui, mesmo após um salto.
+      _promptedCompletion = false;
+      _completeChapter();
+      return;
+    }
+    if (mode == ReaderMode.webtoon && _comic is CbzComic) {
+      _webtoonKey.currentState?.scrollByViewport(delta * 0.85);
+      return;
+    }
     if (_comic is PdfComic) {
       if (delta > 0) {
         _pdfController.nextPage();
@@ -1590,7 +1937,6 @@ class _ChapterEndCommentsPreviewState
 
 class _LazyCbzImage extends StatefulWidget {
   const _LazyCbzImage({
-    super.key,
     required this.book,
     required this.index,
     required this.fit,
@@ -1598,6 +1944,7 @@ class _LazyCbzImage extends StatefulWidget {
     this.cacheWidth,
     this.splitHalf,
     this.onDimensions,
+    this.onReady,
   });
 
   final LazyCbzBook book;
@@ -1607,6 +1954,9 @@ class _LazyCbzImage extends StatefulWidget {
   final int? cacheWidth;
   final int? splitHalf;
   final void Function(int width, int height)? onDimensions;
+
+  /// Chamado quando a imagem já ocupa sua altura final na tela.
+  final VoidCallback? onReady;
 
   @override
   State<_LazyCbzImage> createState() => _LazyCbzImageState();
@@ -1648,6 +1998,15 @@ class _LazyCbzImageState extends State<_LazyCbzImage> {
       fit: widget.fit,
       cacheWidth: widget.cacheWidth,
       gaplessPlayback: true,
+      frameBuilder: widget.placeholderHeight == null
+          ? null
+          : (context, child, frame, wasSynchronouslyLoaded) {
+              if (frame == null && !wasSynchronouslyLoaded) {
+                return SizedBox(height: widget.placeholderHeight);
+              }
+              widget.onReady?.call();
+              return child;
+            },
     );
     final half = widget.splitHalf;
     if (half == null) return img;
@@ -1697,14 +2056,16 @@ class _LazyCbzImageState extends State<_LazyCbzImage> {
 class _FocalZoomContainer extends StatefulWidget {
   const _FocalZoomContainer({
     required this.child,
-    this.onSingleTap,
-    this.onTapPosition,
+    required this.active,
+    required this.onTapPosition,
     required this.onZoomChanged,
   });
 
   final Widget child;
-  final VoidCallback? onSingleTap;
-  final void Function(double dx, double width)? onTapPosition;
+
+  /// Falso para as páginas vizinhas, que voltam ao tamanho normal.
+  final bool active;
+  final void Function(double dx, double width) onTapPosition;
   final ValueChanged<bool> onZoomChanged;
 
   @override
@@ -1719,6 +2080,7 @@ class _FocalZoomContainerState extends State<_FocalZoomContainer>
   Matrix4 _startMatrix = Matrix4.identity();
   Matrix4 _endMatrix = Matrix4.identity();
   TapDownDetails? _doubleTapDetails;
+  bool _zoomed = false;
 
   @override
   void initState() {
@@ -1755,14 +2117,38 @@ class _FocalZoomContainerState extends State<_FocalZoomContainer>
     super.dispose();
   }
 
+  /// O zoom vem sempre da transformação real, ou do destino durante a animação.
+  /// Antes, um toque no início da animação lia escala 1 e liberava a troca de
+  /// página com a imagem ampliada.
+  void _syncZoomed() {
+    final matrix = _animController.isAnimating
+        ? _endMatrix
+        : _transformController.value;
+    final zoomed = matrix.getMaxScaleOnAxis() > 1.05;
+    if (zoomed == _zoomed) return;
+    setState(() => _zoomed = zoomed);
+    if (widget.active) widget.onZoomChanged(zoomed);
+  }
+
+  @override
+  void didUpdateWidget(covariant _FocalZoomContainer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active && !widget.active) {
+      // Voltar a uma página que ficou ampliada também soltava a troca de página.
+      _animController.stop();
+      _zoomed = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _transformController.value = Matrix4.identity();
+      });
+    }
+  }
+
   void _handleDoubleTap() {
     final currentScale = _transformController.value.getMaxScaleOnAxis();
     final Matrix4 target;
-    final bool zoomingIn;
 
     if (currentScale > 1.05) {
       target = Matrix4.identity();
-      zoomingIn = false;
     } else {
       final pos = _doubleTapDetails?.localPosition ?? Offset.zero;
       final size = context.size ?? Size.zero;
@@ -1776,37 +2162,38 @@ class _FocalZoomContainerState extends State<_FocalZoomContainer>
       target = Matrix4.identity()
         ..translateByDouble(dx, dy, 0, 1)
         ..scaleByDouble(scale, scale, scale, 1);
-      zoomingIn = true;
     }
 
     _startMatrix = Matrix4.copy(_transformController.value);
     _endMatrix = target;
     _animController.forward(from: 0);
-    widget.onZoomChanged(zoomingIn);
+    _syncZoomed();
   }
 
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
-      onTapUp: (details) {
-        final cb = widget.onTapPosition;
-        if (cb != null) {
-          cb(details.localPosition.dx, context.size?.width ?? 0);
-        } else {
-          widget.onSingleTap?.call();
-        }
-      },
+      onTapUp: (details) => widget.onTapPosition(
+        details.localPosition.dx,
+        context.size?.width ?? 0,
+      ),
       onDoubleTapDown: (details) => _doubleTapDetails = details,
       onDoubleTap: _handleDoubleTap,
       child: InteractiveViewer(
         transformationController: _transformController,
         minScale: 1.0,
         maxScale: 4.0,
+        // Sem zoom, a roda vira a página; com zoom, ela aproxima e afasta.
+        scaleFactor:
+            _zoomed ? kDefaultMouseScrollToScaleFactor : double.infinity,
         interactionEndFrictionCoefficient: 0.000005,
-        onInteractionEnd: (_) {
-          final zoomed = _transformController.value.getMaxScaleOnAxis() > 1.05;
-          widget.onZoomChanged(zoomed);
+        onInteractionStart: (_) {
+          // Tocar antes de a animação acabar conclui o zoom pedido, e o arraste
+          // já move a imagem no tamanho final.
+          if (_animController.isAnimating) _animController.value = 1;
         },
+        onInteractionUpdate: (_) => _syncZoomed(),
+        onInteractionEnd: (_) => _syncZoomed(),
         child: SizedBox.expand(child: widget.child),
       ),
     );

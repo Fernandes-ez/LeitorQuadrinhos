@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../shared/widgets/smart_cover.dart';
+import '../../../shared/widgets/confirm_dialog.dart';
 import '../../catalog/presentation/saga_detail_page.dart';
 import '../../reader/presentation/reader_page.dart';
 
@@ -131,6 +132,14 @@ class _UserPostsSectionState extends State<UserPostsSection> {
                               color: AppTheme.textMuted,
                             ),
                             onPressed: () async {
+                              final ok = await confirmAction(
+                                context,
+                                title: 'Excluir post?',
+                                message: 'O post e os comentários dele saem do '
+                                    'Feed para todos.',
+                                confirmLabel: 'Excluir',
+                              );
+                              if (!ok) return;
                               await _client
                                   .from('feed_posts')
                                   .delete()

@@ -50,6 +50,7 @@ class _HomePageState extends State<HomePage> {
   bool _hideContinueBanner = false;
   List<Map<String, dynamic>>? _searchResults;
   bool _searching = false;
+  int _searchRequest = 0;
   String? _selectedEditoraId;
   String? _selectedTag;
   int _unreadNotifications = 0;
@@ -151,6 +152,7 @@ class _HomePageState extends State<HomePage> {
   Future<void> _runSearch(String query) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty && _selectedEditoraId == null && _selectedTag == null) {
+      _searchRequest++;
       setState(() {
         _searchResults = null;
         _searching = false;
@@ -158,12 +160,16 @@ class _HomePageState extends State<HomePage> {
       return;
     }
 
+    final request = ++_searchRequest;
     setState(() => _searching = true);
     try {
-      final selectCols = _selectedEditoraId != null
-          ? '*, capitulos(drive_file_id), personagens!inner(editora_id)'
-          : '*, capitulos(drive_file_id)';
-      var q = _client.from('sagas').select(selectCols);
+      var q = _client
+          .from('sagas')
+          .select(
+            '*, capitulos(drive_file_id), '
+            'personagens!inner(editora_id, editoras!inner(tipo))',
+          )
+          .eq('personagens.editoras.tipo', _acervoFilter == 1 ? 'manga' : 'hq');
       if (_selectedEditoraId != null) {
         q = q.eq('personagens.editora_id', _selectedEditoraId!);
       }
@@ -174,14 +180,17 @@ class _HomePageState extends State<HomePage> {
         q = q.or('titulo.ilike.%$trimmed%,autor.ilike.%$trimmed%');
       }
       final rows = await q.order('titulo', ascending: true).limit(30);
-      if (!mounted) return;
+      // Uma busca mais nova, ou a troca de aba, já substituiu esta.
+      if (!mounted || request != _searchRequest) return;
       setState(() {
         _searchResults = (rows as List<dynamic>)
             .map((e) => Map<String, dynamic>.from(e as Map))
             .toList();
       });
     } finally {
-      if (mounted) setState(() => _searching = false);
+      if (mounted && request == _searchRequest) {
+        setState(() => _searching = false);
+      }
     }
   }
 
@@ -494,6 +503,8 @@ class _HomePageState extends State<HomePage> {
               onSelectionChanged: (s) {
                 setState(() {
                   _acervoFilter = s.first;
+                  _searchRequest++;
+                  _searching = false;
                   _searchResults = null;
                   _selectedEditoraId = null;
                   _selectedTag = null;
@@ -1377,14 +1388,15 @@ class _HomePageState extends State<HomePage> {
                     return Card(
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
-                        onTap: () {
+                        onTap: () async {
                           widget.onAccentColorChanged(color);
-                          Navigator.of(context).push(
+                          await Navigator.of(context).push(
                             MaterialPageRoute(
                               builder: (_) =>
                                   PersonagensPage(editora: editora),
                             ),
                           );
+                          widget.onAccentColorChanged(AppTheme.defaultAccent);
                         },
                         child: Stack(
                           fit: StackFit.expand,

@@ -10,6 +10,20 @@ import '../../reader/presentation/chapter_comments_sheet.dart';
 import '../../reader/presentation/reader_page.dart';
 
 /// Detalhes da saga: sinopse, reações/favorito e lista de capítulos com marcador de leitura.
+/// Texto do botão principal da saga.
+@visibleForTesting
+String startReadingLabel({
+  required Object? numero,
+  required bool single,
+  required bool hasStarted,
+  required bool inProgress,
+  required bool readAll,
+}) {
+  if (readAll) return 'Ler de novo';
+  if (single) return inProgress ? 'Continuar' : 'Ler';
+  return hasStarted ? 'Continuar Cap. #$numero' : 'Começar a ler (Cap. #$numero)';
+}
+
 class SagaDetailPage extends StatefulWidget {
   const SagaDetailPage({
     super.key,
@@ -569,7 +583,7 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
     final userId = _client.auth.currentUser?.id;
     if (userId == null) return;
 
-    final nextNota = nota ?? _nota ?? 1;
+    final nextNota = nota ?? _nota;
     final nextFav = favorito ?? _favorito;
     final nextResenha = resenha ?? _resenha;
     final nextClimas = climas ?? _climas;
@@ -581,7 +595,7 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
       _climas = nextClimas;
     });
 
-    await _client.from('avaliacoes').upsert({
+    final row = {
       'usuario_id': userId,
       'saga_id': _sagaId,
       'nota': nextNota,
@@ -589,7 +603,14 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
       'resenha': nextResenha,
       'climas': nextClimas,
       'atualizado_em': DateTime.now().toUtc().toIso8601String(),
-    });
+    };
+    try {
+      await _client.from('avaliacoes').upsert(row);
+    } on PostgrestException catch (e) {
+      // Banco ainda sem a migração que permite "Quero Ler" sem nota.
+      if (e.code != '23502') rethrow;
+      await _client.from('avaliacoes').upsert({...row, 'nota': 1});
+    }
     if (mounted && (resenha != null || climas != null)) {
       setState(() => _reviewsFuture = _loadReviews());
     }
@@ -918,12 +939,15 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
               final caps = snap.data ?? const [];
               if (caps.isEmpty) return const SizedBox.shrink();
               Map<String, dynamic>? targetCap;
-              var hasStarted = false;
+              var inProgress = false;
+              final readAll =
+                  caps.every((c) => _historico[c['id']]?['concluido'] == true);
+              final hasStarted = caps.any((c) => _historico[c['id']] != null);
               for (final c in caps) {
                 final h = _historico[c['id']];
                 if (h != null && h['concluido'] != true) {
                   targetCap = c;
-                  hasStarted = true;
+                  inProgress = true;
                   break;
                 }
                 if (h == null && targetCap == null) {
@@ -954,9 +978,13 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
                   },
                   icon: const Icon(Icons.play_arrow_rounded),
                   label: Text(
-                    hasStarted
-                        ? 'Continuar Cap. #${targetCap['numero']}'
-                        : 'Começar a ler (Cap. #${targetCap['numero']})',
+                    startReadingLabel(
+                      numero: targetCap['numero'],
+                      single: caps.length == 1,
+                      hasStarted: hasStarted,
+                      inProgress: inProgress,
+                      readAll: readAll,
+                    ),
                   ),
                 ),
               );

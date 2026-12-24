@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../shared/widgets/confirm_dialog.dart';
 import '../../profile/presentation/public_profile_page.dart';
 
 /// Muro de comentários social: respostas, curtidas, spoiler por terceiros e perfil.
@@ -182,6 +183,13 @@ class _ChapterCommentsSheetState extends State<_ChapterCommentsSheet> {
   }
 
   Future<void> _deleteComment(String id) async {
+    final ok = await confirmAction(
+      context,
+      title: 'Excluir comentário?',
+      message: 'Ele some para todos e não dá para recuperar.',
+      confirmLabel: 'Excluir',
+    );
+    if (!ok) return;
     await _client.from('comentarios').delete().eq('id', id);
     if (mounted) {
       setState(() => _commentsFuture = _loadComments());

@@ -36,7 +36,7 @@ class NotificationsPage extends StatefulWidget {
     await prefs.setString(_lastSeenKey, DateTime.now().toUtc().toIso8601String());
   }
 
-  /// Conta quantos seguidores novos e edições lançadas chegaram após [lastSeen].
+  /// Conta seguidores novos e edições ainda não lidas das sagas seguidas.
   static Future<int> fetchUnreadCount() async {
     final client = Supabase.instance.client;
     final userId = client.auth.currentUser?.id;
@@ -49,6 +49,13 @@ class NotificationsPage extends StatefulWidget {
         .toIso8601String();
 
     try {
+      final follows = await client
+          .from('sagas_seguidas')
+          .select('saga_id')
+          .eq('usuario_id', userId);
+      final seguidas = (follows as List<dynamic>)
+          .map((f) => (f as Map)['saga_id'] as String)
+          .toList();
       final results = await Future.wait([
         client
             .from('seguidores')
@@ -59,13 +66,35 @@ class NotificationsPage extends StatefulWidget {
             .from('capitulos')
             .select('id')
             .gt('criado_em', since)
+            .inFilter('saga_id', seguidas)
             .limit(20),
       ]);
+      final capitulos = (results[1] as List<dynamic>)
+          .map((c) => (c as Map)['id'] as String)
+          .toList();
+      final lidos = await _fetchReadIds(client, userId, capitulos);
       return (results[0] as List<dynamic>).length +
-          (results[1] as List<dynamic>).length;
+          capitulos.where((id) => !lidos.contains(id)).length;
     } catch (_) {
       return 0;
     }
+  }
+
+  static Future<Set<String>> _fetchReadIds(
+    SupabaseClient client,
+    String userId,
+    List<String> capituloIds,
+  ) async {
+    if (capituloIds.isEmpty) return const {};
+    final rows = await client
+        .from('historico_leitura')
+        .select('capitulo_id')
+        .eq('usuario_id', userId)
+        .eq('concluido', true)
+        .inFilter('capitulo_id', capituloIds);
+    return (rows as List<dynamic>)
+        .map((r) => (r as Map)['capitulo_id'] as String)
+        .toSet();
   }
 
   @override
@@ -76,6 +105,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
   final _client = Supabase.instance.client;
   _NotifFilter _filter = _NotifFilter.todos;
   Set<String> _followedSagaIds = const {};
+  Set<String> _readIds = const {};
   late Future<
       ({
         List<Map<String, dynamic>> seguidores,
@@ -139,6 +169,11 @@ class _NotificationsPageState extends State<NotificationsPage> {
         _followedSagaIds = (fol as List<dynamic>)
             .map((e) => e['saga_id'] as String)
             .toSet();
+        _readIds = await NotificationsPage._fetchReadIds(
+          _client,
+          userId,
+          results[1].map((c) => (c as Map)['id'] as String).toList(),
+        );
       } catch (_) {}
     }
 
@@ -327,7 +362,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
                   final capNumero = cap['numero'];
                   final capTitulo = (cap['titulo'] as String?) ?? '';
                   final created = cap['criado_em'] as String?;
-                  final isNew = _isNew(created);
+                  final isNew = _isNew(created) && !_readIds.contains(cap['id']);
 
                   return Card(
                     margin: const EdgeInsets.only(bottom: 8),
