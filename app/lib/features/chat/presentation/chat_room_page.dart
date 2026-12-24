@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../shared/widgets/smart_cover.dart';
+import '../../../shared/widgets/confirm_dialog.dart';
 import '../../catalog/presentation/saga_detail_page.dart';
 import '../../reader/presentation/reader_page.dart';
 import '../../profile/presentation/public_profile_page.dart';
@@ -282,6 +283,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       _textController.clear();
       if (mounted) {
         setState(() => _replyingTo = null);
+        if (_scrollController.hasClients) _scrollController.jumpTo(0);
       }
       _markAsRead();
     } catch (e) {
@@ -547,6 +549,13 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               OutlinedButton.icon(
                 onPressed: () async {
                   Navigator.of(ctx).pop();
+                  final ok = await confirmAction(
+                    context,
+                    title: 'Sair do grupo?',
+                    message: 'Você deixa de receber as mensagens deste grupo.',
+                    confirmLabel: 'Sair',
+                  );
+                  if (!ok) return;
                   await _client
                       .from('chat_membros')
                       .delete()
@@ -827,18 +836,20 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                   _markAsRead();
                   if (_scrollController.hasClients) {
                     final pos = _scrollController.position;
-                    if (pos.maxScrollExtent - pos.pixels < 180) {
-                      _scrollController.jumpTo(pos.maxScrollExtent);
+                    if (pos.pixels > 0 && pos.pixels < 180) {
+                      _scrollController.jumpTo(0);
                     }
                   }
                 });
 
                 return ListView.builder(
                   controller: _scrollController,
+                  // Ancorada embaixo: abre sempre na mensagem mais recente.
+                  reverse: true,
                   padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
                   itemCount: messages.length,
                   itemBuilder: (context, index) {
-                    final msg = messages[index];
+                    final msg = messages[messages.length - 1 - index];
                     final uid = msg['usuario_id'] as String? ?? '';
                     final isMine = uid == _currentUserId;
                     final senderName = _userNames[uid] ?? 'Membro';
@@ -850,6 +861,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                     final cap = capId != null ? _capitulosCache[capId] : null;
 
                     return _SwipeToReply(
+                      key: ValueKey(msg['id']),
                       onReply: () => setState(() => _replyingTo = msg),
                       child: GestureDetector(
                         onLongPress: (isMine || _isGroupAdmin)
@@ -1110,6 +1122,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
 /// Wrapper que permite arrastar a mensagem para a direita para responder (estilo WhatsApp).
 class _SwipeToReply extends StatefulWidget {
   const _SwipeToReply({
+    super.key,
     required this.child,
     required this.onReply,
   });

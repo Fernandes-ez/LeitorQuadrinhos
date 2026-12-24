@@ -76,7 +76,10 @@ class _ClubBadgesSectionState extends State<ClubBadgesSection> {
 
     final hist = results[0] as List<dynamic>;
     final comments = results[1] as List<dynamic>;
-    final ratings = results[2] as List<dynamic>;
+    // "Quero Ler" sem nota não conta como avaliação.
+    final ratings = (results[2] as List<dynamic>)
+        .where((r) => (r as Map)['nota'] != null)
+        .toList();
     final following = results[3] as List<dynamic>;
     final weeklyPick = results[4] as Map<String, dynamic>?;
     final weeklySagaId = weeklyPick?['saga_id'] as String?;

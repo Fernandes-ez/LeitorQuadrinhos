@@ -94,6 +94,10 @@ class _ReadingOrderPageState extends State<ReadingOrderPage> {
               .length;
           final progress = items.isEmpty ? 0.0 : doneCount / items.length;
 
+          final fila = items
+              .map((r) => Map<String, dynamic>.from(r['capitulos'] as Map))
+              .toList();
+
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
@@ -146,10 +150,6 @@ class _ReadingOrderPageState extends State<ReadingOrderPage> {
                 final capId = cap['id'] as String;
                 final isDone = _completedIds.contains(capId);
                 final nota = (item['nota'] as String?) ?? '';
-                final nextCap = idx + 1 < items.length
-                    ? Map<String, dynamic>.from(
-                        items[idx + 1]['capitulos'] as Map)
-                    : null;
 
                 return Card(
                   margin: const EdgeInsets.only(bottom: 10),
@@ -184,7 +184,7 @@ class _ReadingOrderPageState extends State<ReadingOrderPage> {
                         MaterialPageRoute(
                           builder: (_) => ReaderPage(
                             capitulo: cap,
-                            nextCapitulo: nextCap,
+                            fila: fila,
                           ),
                         ),
                       );

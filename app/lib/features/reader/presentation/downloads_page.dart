@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../shared/widgets/chapter_cover.dart';
+import '../../../shared/widgets/confirm_dialog.dart';
 import '../data/comic_reader_service.dart';
 import 'reader_page.dart';
 
@@ -93,6 +94,14 @@ class _DownloadsPageState extends State<DownloadsPage> {
             tooltip: 'Limpar tudo',
             icon: const Icon(Icons.delete_sweep_outlined),
             onPressed: () async {
+              final ok = await confirmAction(
+                context,
+                title: 'Limpar todos os downloads?',
+                message: 'Os capítulos saem deste aparelho. Seu progresso de '
+                    'leitura continua salvo.',
+                confirmLabel: 'Limpar tudo',
+              );
+              if (!ok) return;
               await _service.clearAllOfflineComics();
               _refresh();
             },

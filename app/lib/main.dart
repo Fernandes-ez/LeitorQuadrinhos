@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -44,6 +45,10 @@ class _LeitorQuadrinhosAppState extends State<LeitorQuadrinhosApp> {
           title: 'Alexandria Comics',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.dark(accentColor: accent),
+          // Permite arrastar páginas e listas com o mouse, como no toque.
+          scrollBehavior: const MaterialScrollBehavior().copyWith(
+            dragDevices: PointerDeviceKind.values.toSet(),
+          ),
           home: AuthGate(
             onAccentColorChanged: (color) => _accentColor.value = color,
           ),

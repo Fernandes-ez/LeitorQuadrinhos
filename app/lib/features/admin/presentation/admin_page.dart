@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../shared/widgets/confirm_dialog.dart';
+
 import '../../auth/data/device_service.dart';
 
 /// Painel exclusivo do administrador: escaneador do Drive, criação de membros e aparelhos.
@@ -507,6 +509,13 @@ class _AdminPageState extends State<AdminPage> {
   }
 
   Future<void> _resetDevices(PerfilUsuario perfil) async {
+    final ok = await confirmAction(
+      context,
+      title: 'Liberar os aparelhos de ${perfil.nome}?',
+      message: 'A lista é apagada, e o próximo login registra o aparelho usado.',
+      confirmLabel: 'Liberar',
+    );
+    if (!ok) return;
     await _client
         .from('perfis')
         .update({'aparelhos': <Map<String, dynamic>>[]}).eq('id', perfil.id);
@@ -514,6 +523,15 @@ class _AdminPageState extends State<AdminPage> {
   }
 
   Future<void> _toggleAtivo(PerfilUsuario perfil) async {
+    if (perfil.ativo) {
+      final ok = await confirmAction(
+        context,
+        title: 'Desativar ${perfil.nome}?',
+        message: 'A pessoa perde o acesso ao app até ser reativada.',
+        confirmLabel: 'Desativar',
+      );
+      if (!ok) return;
+    }
     await _client
         .from('perfis')
         .update({'ativo': !perfil.ativo}).eq('id', perfil.id);
