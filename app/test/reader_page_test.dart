@@ -7,11 +7,49 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:leitor_quadrinhos/features/catalog/presentation/saga_detail_page.dart';
 import 'package:leitor_quadrinhos/features/reader/data/comic_reader_service.dart';
+import 'package:leitor_quadrinhos/features/reader/data/remote_cbz_book.dart';
 import 'package:leitor_quadrinhos/features/reader/presentation/reader_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 typedef _Saved = ({String id, int page, bool done});
+
+/// Livro lido pela internet, com a rede controlada pelo teste.
+class _RemoteService extends _FakeService {
+  _RemoteService(super.pages);
+
+  bool online = true;
+
+  @override
+  Future<LoadedComic> loadChapter({
+    required String capituloId,
+    required String driveFileId,
+    int? expectedBytes,
+    void Function(double progress)? onProgress,
+  }) async {
+    final zip = Archive();
+    for (var i = 0; i < pages.length; i++) {
+      // Sobra depois da imagem: cada página passa do trecho inicial de 512 KB.
+      final padded = Uint8List(600 * 1024)..setAll(0, pages[i]);
+      zip.addFile(ArchiveFile.bytes('p$i.png', padded)
+        ..compression = CompressionType.none);
+    }
+    final bytes = Uint8List.fromList(ZipEncoder().encode(zip));
+    return CbzComic(
+      await RemoteCbzBook.open(
+        fetch: (start, end) async {
+          if (!online) throw Exception('sem rede');
+          return (
+            bytes: bytes.sublist(start, (end + 1).clamp(0, bytes.length)),
+            total: bytes.length,
+          );
+        },
+        isPage: (name) => name.endsWith('.png'),
+        compare: (a, b) => a.compareTo(b),
+      ),
+    );
+  }
+}
 
 class _FakeService implements ComicReaderService {
   _FakeService(this.pages, {this.savedPage = 1});
@@ -175,6 +213,40 @@ void main() {
     await tester.dragFrom(const Offset(350, 400), const Offset(-300, 0));
     await settle(tester);
     expect(currentPage(service), 4);
+  });
+
+  testWidgets('pela internet, página que falhou volta com "Tentar de novo"',
+      (tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final png = await tester.runAsync(() => _png(40, 60));
+    final service = _RemoteService(List.filled(9, png!));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReaderPage(
+          capitulo: chapters[1],
+          fila: chapters,
+          service: service,
+        ),
+      ),
+    );
+    await settle(tester);
+    expect(find.byType(RawImage), findsWidgets);
+
+    service.online = false;
+    final retry = find.textContaining('Tentar de novo');
+    for (var i = 0; i < 8 && retry.evaluate().isEmpty; i++) {
+      await tester.dragFrom(const Offset(350, 400), const Offset(-300, 0));
+      await settle(tester);
+    }
+    expect(retry, findsOneWidget);
+
+    service.online = true;
+    await tester.tap(retry);
+    await settle(tester);
+    expect(retry, findsNothing);
+    expect(find.byType(RawImage), findsWidgets);
   });
 
   testWidgets('puxar na última página abre o próximo capítulo do guia',

@@ -306,10 +306,13 @@ class _ReaderPageState extends State<ReaderPage> {
             return;
           }
           final initial = _initialPage(savedPage, book.pageCount);
-          final tallPages = await _hasTallPages(book);
-          if (!mounted) return;
-          book.getPageSync(initial - 1);
-          book.prewarmAround(initial - 1);
+          final firstPage = book.getPage(initial - 1)..ignore();
+          final tallPages = await _hasTallPages(book, initial);
+          await firstPage;
+          if (!mounted) {
+            book.close();
+            return;
+          }
           setState(() {
             _comic = comic;
             _tallPages = tallPages;
@@ -401,9 +404,13 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   /// Tiras verticais (webtoon/manhwa) são bem mais altas que uma página comum.
-  Future<bool> _hasTallPages(LazyCbzBook book) async {
+  Future<bool> _hasTallPages(ComicBook book, int initial) async {
     try {
-      final bytes = await book.getPage(book.pageCount ~/ 2);
+      // Pela internet, usa a página seguinte, que seria buscada de todo modo.
+      final sample = book.isRemote
+          ? initial.clamp(0, book.pageCount - 1)
+          : book.pageCount ~/ 2;
+      final bytes = await book.getPage(sample);
       final completer = Completer<ui.Image>();
       ui.decodeImageFromList(bytes, completer.complete);
       final image = await completer.future.timeout(const Duration(seconds: 3));
@@ -1237,7 +1244,7 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
-  Widget _buildCbzView(LazyCbzBook book, ReaderMode mode) {
+  Widget _buildCbzView(ComicBook book, ReaderMode mode) {
     _syncControllers(mode);
     if (mode == ReaderMode.webtoon) {
       return GestureDetector(
@@ -1286,7 +1293,7 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
-  Widget _buildPagedView(LazyCbzBook book, ReaderMode mode) {
+  Widget _buildPagedView(ComicBook book, ReaderMode mode) {
     if (mode == ReaderMode.doublePage) {
       final spreadCount = (book.pageCount / 2).ceil();
       return PageView.builder(
@@ -1491,7 +1498,7 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
-  void _showThumbnailsSheet(LazyCbzBook book, ReaderMode mode) {
+  void _showThumbnailsSheet(ComicBook book, ReaderMode mode) {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -2034,7 +2041,7 @@ class _LazyCbzImage extends StatefulWidget {
     this.onReady,
   });
 
-  final LazyCbzBook book;
+  final ComicBook book;
   final int index;
   final BoxFit fit;
   final double? placeholderHeight;
@@ -2145,6 +2152,21 @@ class _LazyCbzImageState extends State<_LazyCbzImage> {
       future: _future,
       builder: (context, snapshot) {
         final bytes = snapshot.data;
+        if (snapshot.hasError &&
+            snapshot.connectionState == ConnectionState.done) {
+          return SizedBox(
+            height: widget.placeholderHeight,
+            child: Center(
+              child: TextButton.icon(
+                onPressed: () => setState(() {
+                  _future = widget.book.getPage(widget.index);
+                }),
+                icon: const Icon(Icons.refresh_rounded),
+                label: const Text('Página não carregou. Tentar de novo'),
+              ),
+            ),
+          );
+        }
         if (bytes == null) {
           return SizedBox(
             height: widget.placeholderHeight,

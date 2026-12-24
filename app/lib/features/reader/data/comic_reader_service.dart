@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:dio/dio.dart';
@@ -9,10 +10,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/config/app_config.dart';
+import 'comic_book.dart';
 import 'offline_storage_stub.dart'
     if (dart.library.io) 'offline_storage_io.dart' as offline;
 import 'reading_progress_store.dart';
+import 'remote_cbz_book.dart';
 
+export 'comic_book.dart';
 export 'offline_storage_stub.dart'
     if (dart.library.io) 'offline_storage_io.dart' show OfflineComicEntry;
 
@@ -30,7 +34,7 @@ sealed class LoadedComic {
 
 class CbzComic extends LoadedComic {
   const CbzComic(this.book);
-  final LazyCbzBook book;
+  final ComicBook book;
 }
 
 class PdfComic extends LoadedComic {
@@ -43,7 +47,7 @@ class PdfComic extends LoadedComic {
 
 /// Decodifica o índice do ZIP e extrai páginas individuais sob demanda
 /// com cache LRU limitado em memória e pré-aquecimento das próximas páginas.
-class LazyCbzBook {
+class LazyCbzBook implements ComicBook {
   LazyCbzBook._(this._entries, {this._onClose})
       : maxCachedPages = defaultMaxCachedPages;
 
@@ -61,9 +65,14 @@ class LazyCbzBook {
   bool _closed = false;
   final LinkedHashMap<int, Uint8List> _pageCache = LinkedHashMap();
 
+  @override
   int get pageCount => _entries.length;
 
+  @override
+  bool get isRemote => false;
+
   /// Libera a memória das páginas e fecha o arquivo no disco.
+  @override
   void close() {
     if (_closed) return;
     _closed = true;
@@ -77,6 +86,7 @@ class LazyCbzBook {
   @visibleForTesting
   bool isPageCached(int index) => _pageCache.containsKey(index);
 
+  @override
   Uint8List? getCachedPage(int index) {
     final cached = _pageCache.remove(index);
     if (cached != null) {
@@ -103,6 +113,7 @@ class LazyCbzBook {
     return bytes;
   }
 
+  @override
   Future<Uint8List> getPage(int index) async {
     final cached = getCachedPage(index);
     if (cached != null) {
@@ -114,6 +125,7 @@ class LazyCbzBook {
     return bytes;
   }
 
+  @override
   void prewarmAround(int currentIndex) {
     for (final next in [currentIndex - 1, currentIndex + 1, currentIndex + 2]) {
       if (next >= 0 && next < _entries.length && !_pageCache.containsKey(next)) {
@@ -132,15 +144,15 @@ List<ArchiveFile> _decodeZipIndexInIsolate(Uint8List bytes) {
 }
 
 List<ArchiveFile> _imagePages(List<ArchiveFile> files) {
-  const imageExts = ['.jpg', '.jpeg', '.png', '.webp', '.gif'];
-
-  return files.where((f) {
-    if (!f.isFile) return false;
-    final lower = f.name.toLowerCase();
-    if (lower.contains('__macosx')) return false;
-    return imageExts.any((ext) => lower.endsWith(ext));
-  }).toList()
+  return files.where((f) => f.isFile && _isPageName(f.name)).toList()
     ..sort((a, b) => _naturalCompare(a.name, b.name));
+}
+
+bool _isPageName(String name) {
+  const imageExts = ['.jpg', '.jpeg', '.png', '.webp', '.gif'];
+  final lower = name.toLowerCase();
+  if (lower.contains('__macosx')) return false;
+  return imageExts.any((ext) => lower.endsWith(ext));
 }
 
 int _naturalCompare(String a, String b) {
@@ -199,8 +211,7 @@ class ComicReaderService {
       throw Exception('Sessão inválida. Faça login novamente.');
     }
 
-    final url =
-        '${AppConfig.supabaseUrl}/functions/v1/drive-file?fileId=${Uri.encodeComponent(driveFileId)}';
+    final url = _fileUrl(driveFileId);
     var lastReported = -1.0;
     void report(int received, int? total) {
       final effectiveTotal = total ?? expectedBytes ?? 0;
@@ -261,23 +272,114 @@ class ComicReaderService {
       _memoryCache[capituloId] =
           data is Uint8List ? data : Uint8List.fromList(data);
     } on DioException catch (e) {
-      if (e.response?.statusCode == 404) {
-        throw Exception(
-          'Arquivo não encontrado no Drive. Re-escaneie o acervo no Painel Admin.',
-        );
-      }
-      if (e.type == DioExceptionType.connectionTimeout ||
-          e.type == DioExceptionType.receiveTimeout) {
-        throw Exception(
+      throw _friendlyError(e);
+    }
+  }
+
+  static String _fileUrl(String driveFileId) =>
+      '${AppConfig.supabaseUrl}/functions/v1/drive-file?fileId=${Uri.encodeComponent(driveFileId)}';
+
+  static Exception _friendlyError(DioException e) {
+    if (e.response?.statusCode == 404) {
+      return Exception(
+        'Arquivo não encontrado no Drive. Re-escaneie o acervo no Painel Admin.',
+      );
+    }
+    return switch (e.type) {
+      DioExceptionType.connectionTimeout ||
+      DioExceptionType.receiveTimeout =>
+        Exception(
           'Tempo esgotado ao baixar do Drive. Verifique sua conexão e tente novamente.',
-        );
-      }
-      if (e.type == DioExceptionType.connectionError) {
-        throw Exception(
+        ),
+      DioExceptionType.connectionError => Exception(
           'Sem conexão. Este capítulo ainda não foi baixado neste aparelho.',
+        ),
+      _ => e,
+    };
+  }
+
+  /// Próximo capítulo já aberto em segundo plano, à espera do leitor.
+  static ({String id, RemoteCbzBook book})? _prepared;
+
+  static RemoteCbzBook? _takePrepared(String capituloId) {
+    final prepared = _prepared;
+    if (prepared == null) return null;
+    _prepared = null;
+    if (prepared.id == capituloId) return prepared.book;
+    prepared.book.close();
+    return null;
+  }
+
+  Future<RemoteCbzBook> _openRemote(String driveFileId, int? expectedBytes) {
+    if (_client.auth.currentSession == null || !AppConfig.hasSupabaseConfig) {
+      throw Exception('Sessão inválida. Faça login novamente.');
+    }
+    final url = _fileUrl(driveFileId);
+    final cancel = CancelToken();
+    return RemoteCbzBook.open(
+      fetch: (start, end) => fetchRange(
+        dio: _dio,
+        url: url,
+        headers: _authHeaders,
+        start: start,
+        end: end,
+        cancel: cancel,
+      ),
+      isPage: _isPageName,
+      compare: _naturalCompare,
+      expectedBytes: expectedBytes,
+      onClose: cancel.cancel,
+    );
+  }
+
+  /// Busca um trecho do arquivo, insistindo em falhas passageiras.
+  @visibleForTesting
+  static Future<RangeResult> fetchRange({
+    required Dio dio,
+    required String url,
+    required Future<Map<String, String>> Function() headers,
+    required int start,
+    required int end,
+    required CancelToken cancel,
+    Duration retryDelay = const Duration(seconds: 1),
+  }) async {
+    for (var attempt = 1;; attempt++) {
+      try {
+        final response = await dio.get<ResponseBody>(
+          url,
+          cancelToken: cancel,
+          options: Options(
+            responseType: ResponseType.stream,
+            receiveTimeout: const Duration(seconds: 30),
+            headers: {...await headers(), 'Range': 'bytes=$start-$end'},
+          ),
         );
+        final body = response.data!;
+        final range = RegExp(r'bytes (\d+)-(\d+)/(\d+)')
+            .firstMatch(response.headers.value('content-range') ?? '');
+        if (response.statusCode != 206 ||
+            range == null ||
+            int.parse(range.group(1)!) != start) {
+          await body.stream.listen((_) {}).cancel();
+          throw const RemoteCbzUnsupported('o servidor não entrega trechos');
+        }
+        final out = BytesBuilder(copy: false);
+        await for (final chunk in body.stream) {
+          out.add(chunk);
+        }
+        final expected = int.parse(range.group(2)!) - start + 1;
+        if (out.length != expected) {
+          throw TimeoutException('Trecho incompleto do arquivo.');
+        }
+        return (bytes: out.takeBytes(), total: int.parse(range.group(3)!));
+      } catch (e) {
+        final status = e is DioException ? e.response?.statusCode : null;
+        final transient = e is! RemoteCbzUnsupported &&
+            !cancel.isCancelled &&
+            (status == null || status == 429 || status >= 500);
+        if (!transient || attempt >= 3) rethrow;
+        await Future<void>.delayed(retryDelay * attempt);
       }
-      rethrow;
     }
   }
 
@@ -297,12 +399,33 @@ class ComicReaderService {
     };
   }
 
+  /// Abre o capítulo: do aparelho, se já baixado; senão, página por página
+  /// pela internet. PDF e arquivos fora do padrão ainda são baixados inteiros.
   Future<LoadedComic> loadChapter({
     required String capituloId,
     required String driveFileId,
     int? expectedBytes,
     required void Function(double progress) onProgress,
   }) async {
+    final prepared = _takePrepared(capituloId);
+    if (await isDownloadedOffline(capituloId)) {
+      prepared?.close();
+    } else {
+      if (prepared != null) return CbzComic(prepared);
+      onProgress(1.0);
+      try {
+        return CbzComic(await _openRemote(driveFileId, expectedBytes));
+      } on RemoteCbzUnsupported {
+        // Segue para o download completo.
+      } on DioException catch (e) {
+        // Na Web, uma recusa de CORS chega como erro de conexão.
+        if (!kIsWeb || e.type != DioExceptionType.connectionError) {
+          throw _friendlyError(e);
+        }
+      }
+      onProgress(0);
+    }
+
     await downloadChapter(
       capituloId: capituloId,
       driveFileId: driveFileId,
@@ -342,14 +465,20 @@ class ComicReaderService {
     }
   }
 
-  /// Pré-carrega o próximo capítulo em segundo plano para abertura instantânea.
+  /// Abre o próximo capítulo em segundo plano, só com as primeiras páginas.
   Future<void> prefetchChapter(Map<String, dynamic> capitulo) async {
     final id = capitulo['id'] as String?;
     final fileId = (capitulo['drive_file_id'] as String?) ?? '';
     if (id == null || fileId.isEmpty) return;
     try {
-      await downloadChapter(capituloId: id, driveFileId: fileId);
-      await rememberOffline(capitulo);
+      if (_prepared?.id == id || await isDownloadedOffline(id)) return;
+      final book = await _openRemote(
+        fileId,
+        (capitulo['tamanho_bytes'] as num?)?.toInt(),
+      );
+      _prepared?.book.close();
+      _prepared = (id: id, book: book);
+      if (book.pageCount > 0) await book.getPage(0);
     } catch (_) {
       // Pré-fetch silencioso não deve interromper a leitura atual
     }
@@ -360,6 +489,7 @@ class ComicReaderService {
     if (kIsWeb) return;
     final id = capitulo['id'] as String;
     try {
+      if (!await offline.hasOfflineComic(id)) return;
       final known = await offline.readOfflineInfo(id);
       await offline.saveOfflineInfo(id, {...?known, ...capitulo});
     } catch (_) {}

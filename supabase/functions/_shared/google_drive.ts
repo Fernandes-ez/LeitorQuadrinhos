@@ -3,8 +3,11 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 export const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers':
-    'authorization, x-client-info, apikey, content-type',
+    'authorization, x-client-info, apikey, content-type, range',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  // O leitor na Web precisa ler estes cabeçalhos para abrir página por página.
+  'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges',
+  'Access-Control-Max-Age': '7200',
 };
 
 export interface ServiceAccount {
