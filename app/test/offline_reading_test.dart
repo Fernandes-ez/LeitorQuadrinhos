@@ -130,12 +130,12 @@ void main() {
           'saga_id': 's1',
         }),
       ));
-      for (var i = 0; i < 40 && find.text('2 / 3').evaluate().isEmpty; i++) {
+      for (var i = 0; i < 40 && find.text('2 de 3').evaluate().isEmpty; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 100));
         await tester.pump();
       }
     });
-    expect(find.text('2 / 3'), findsOneWidget);
+    expect(find.text('2 de 3'), findsOneWidget);
     expect(screenOn, isTrue);
     await tester.pumpWidget(const SizedBox());
     expect(screenOn, isFalse);

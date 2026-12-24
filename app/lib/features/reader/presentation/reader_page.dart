@@ -9,14 +9,20 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart';
 
+import '../../../core/theme/app_theme.dart';
 import '../../../shared/services/network_info.dart';
 import '../data/comic_reader_service.dart';
 import 'chapter_comments_sheet.dart';
+import 'edge_pull_layer.dart';
+import 'end_of_edition.dart';
+import 'fullscreen_stub.dart' if (dart.library.js_interop) 'fullscreen_web.dart';
 import 'pdf_viewer_builder_stub.dart'
     if (dart.library.io) 'pdf_viewer_builder_io.dart' as pdf_builder;
+import 'reader_controls.dart';
+import 'reader_page_image.dart';
+import 'reader_page_status.dart';
+import 'reader_sheets.dart';
 import 'webtoon_view.dart';
-
-enum ReaderMode { single, doublePage, webtoon }
 
 typedef _VirtualPage = ({int pageIdx, int? half});
 
@@ -77,13 +83,19 @@ class _ReaderPageState extends State<ReaderPage> {
   /// Quanto a pessoa puxou além da primeira (negativo) ou da última página.
   final _edgePull = ValueNotifier<double>(0);
   static const _edgePullThreshold = 90.0;
+  bool _startedAtFirst = false;
+  bool _startedAtLast = false;
 
   String? _error;
   double _progress = 0;
   int _currentPage = 1; // 1-indexed
   int _totalPages = 0;
+
+  // Modo e sentido: o valor da saga vale mais que o geral.
   static const _modePrefsKey = 'reader_preferred_mode';
   static const _rtlPrefsKey = 'reader_preferred_rtl';
+  static const _sagaModePrefix = 'reader_saga_mode_';
+  static const _sagaDirectionPrefix = 'reader_saga_direction_';
   static const _tapZonesPrefsKey = 'reader_tap_zones';
   static const _volumeKeysPrefsKey = 'reader_volume_keys';
   static const _keepScreenOnPrefsKey = 'reader_keep_screen_on';
@@ -95,12 +107,23 @@ class _ReaderPageState extends State<ReaderPage> {
   static const _volumeChannel =
       EventChannel('com.ezftech.leitor_quadrinhos/volume_keys');
 
-  static ReaderMode? _cachedPreferredMode;
-  static bool _cachedPreferredRtl = false;
+  /// Nome e tipo das sagas já vistas, para a próxima edição abrir sem espera.
+  static final Map<String, Map<String, dynamic>> _sagaCache = {};
+  late Map<String, dynamic>? _saga = _sagaCache[_sagaId] ??
+      (widget.capitulo['sagas'] as Map?)?.cast<String, dynamic>();
 
   bool _showControls = true;
   bool _isZoomed = false;
-  bool _promptedCompletion = false;
+
+  /// A página fica entre as barras quando elas estão à mostra. Com zoom, esse
+  /// espaço não muda, para a imagem não sair de baixo do dedo.
+  bool _insetPage = true;
+  bool _showEnd = false;
+  bool _nextOffline = false;
+
+  /// Logo após abrir pela internet, enquanto as próximas páginas não chegam.
+  bool _opening = false;
+  Timer? _openingTimer;
   bool _prefetchedNext = false;
 
   /// Sem toque por este tempo, a tela volta a poder apagar sozinha.
@@ -118,8 +141,9 @@ class _ReaderPageState extends State<ReaderPage> {
   ReaderMode? _controllersMode;
   DateTime _lastWheelEvent = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastWheelTurn = DateTime.fromMillisecondsSinceEpoch(0);
-  ReaderMode? _modeOverride = _cachedPreferredMode;
-  bool _isRtl = _cachedPreferredRtl;
+  ReaderMode? _modeOverride;
+  ReaderDirection _direction = ReaderDirection.automatic;
+  late final Future<void> _prefsReady;
   bool _tapZonesEnabled = true;
   bool _volumeKeysEnabled = true;
   bool _keepScreenOn = true;
@@ -131,7 +155,20 @@ class _ReaderPageState extends State<ReaderPage> {
 
   String get _capituloId => widget.capitulo['id'] as String;
   String get _driveFileId => widget.capitulo['drive_file_id'] as String;
-  String get _titulo => (widget.capitulo['titulo'] as String?) ?? 'Capítulo';
+  String? get _sagaId => widget.capitulo['saga_id'] as String?;
+  String? get _sagaTitle => _saga?['titulo'] as String?;
+  String get _edition => editionLabel(widget.capitulo, withTitle: true);
+
+  bool get _isRtl => switch (_direction) {
+        ReaderDirection.western => false,
+        ReaderDirection.manga => true,
+        ReaderDirection.automatic => _isManga,
+      };
+
+  bool get _isManga {
+    final personagem = _saga?['personagens'] as Map?;
+    return (personagem?['editoras'] as Map?)?['tipo'] == 'manga';
+  }
 
   @override
   void initState() {
@@ -144,13 +181,16 @@ class _ReaderPageState extends State<ReaderPage> {
       _previousCapitulo =
           nextInQueue(widget.fila!.reversed.toList(), _capituloId);
     }
-    _loadPreferredMode();
+    _prefsReady = _loadPreferences();
     _load();
   }
 
-  Future<void> _loadPreferredMode() async {
+  Future<void> _loadPreferences() async {
     final prefs = await SharedPreferences.getInstance();
     final rtl = prefs.getBool(_rtlPrefsKey);
+    final sagaMode = prefs.getString('$_sagaModePrefix$_sagaId');
+    final sagaDirection = prefs.getString('$_sagaDirectionPrefix$_sagaId');
+    final mode = sagaMode ?? prefs.getString(_modePrefsKey);
     final tapZones = prefs.getBool(_tapZonesPrefsKey);
     final volumeKeys = prefs.getBool(_volumeKeysPrefsKey);
     final keepOn = prefs.getBool(_keepScreenOnPrefsKey);
@@ -159,29 +199,21 @@ class _ReaderPageState extends State<ReaderPage> {
 
     if (mounted) {
       setState(() {
-        if (rtl != null) {
-          _cachedPreferredRtl = rtl;
-          _isRtl = rtl;
-        }
+        _modeOverride = ReaderMode.values.asNameMap()[mode];
+        _direction = ReaderDirection.values.asNameMap()[sagaDirection] ??
+            switch (rtl) {
+              null => ReaderDirection.automatic,
+              true => ReaderDirection.manga,
+              false => ReaderDirection.western,
+            };
         if (tapZones != null) _tapZonesEnabled = tapZones;
         if (volumeKeys != null) _volumeKeysEnabled = volumeKeys;
         if (keepOn != null) _keepScreenOn = keepOn;
-        if (dimmer != null) _dimmerOpacity = dimmer.clamp(0.0, 0.75);
+        if (dimmer != null) _dimmerOpacity = dimmer.clamp(0.0, 0.8);
         if (splitDouble != null) _splitDoublePages = splitDouble;
       });
     }
     _applyPlatformReaderFlags();
-
-    if (_cachedPreferredMode != null) return;
-    final raw = prefs.getString(_modePrefsKey);
-    if (raw == null) return;
-    final parsed = ReaderMode.values.where((m) => m.name == raw).firstOrNull;
-    if (parsed != null) {
-      _cachedPreferredMode = parsed;
-      if (mounted && _modeOverride == null) {
-        setState(() => _modeOverride = parsed);
-      }
-    }
   }
 
   void _applyPlatformReaderFlags() {
@@ -234,16 +266,91 @@ class _ReaderPageState extends State<ReaderPage> {
         .catchError((_) {});
   }
 
-  Future<void> _savePreferredMode(ReaderMode mode) async {
-    _cachedPreferredMode = mode;
+  Future<void> _setMode(ReaderMode mode) async {
+    setState(() {
+      _modeOverride = mode;
+      _isZoomed = false;
+    });
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_modePrefsKey, mode.name);
+    await prefs.setString(
+      _sagaId == null ? _modePrefsKey : '$_sagaModePrefix$_sagaId',
+      mode.name,
+    );
   }
 
-  Future<void> _savePreferredRtl(bool rtl) async {
-    _cachedPreferredRtl = rtl;
+  Future<void> _setDirection(ReaderDirection direction) async {
+    setState(() => _direction = direction);
+    if (_sagaId == null) return _saveGlobalDirection();
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_rtlPrefsKey, rtl);
+    await prefs.setString('$_sagaDirectionPrefix$_sagaId', direction.name);
+  }
+
+  Future<void> _saveGlobalDirection() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (_direction == ReaderDirection.automatic) {
+      await prefs.remove(_rtlPrefsKey);
+    } else {
+      await prefs.setBool(_rtlPrefsKey, _direction == ReaderDirection.manga);
+    }
+  }
+
+  /// Leva modo e sentido desta saga para todas, no lugar dos ajustes próprios.
+  Future<void> _useSettingsEverywhere() async {
+    final prefs = await SharedPreferences.getInstance();
+    for (final key in prefs.getKeys().toList()) {
+      if (key.startsWith(_sagaModePrefix) ||
+          key.startsWith(_sagaDirectionPrefix)) {
+        await prefs.remove(key);
+      }
+    }
+    final mode = _modeOverride;
+    if (mode == null) {
+      await prefs.remove(_modePrefsKey);
+    } else {
+      await prefs.setString(_modePrefsKey, mode.name);
+    }
+    await _saveGlobalDirection();
+    _showMessage('Ajustes valendo para todas as sagas.');
+  }
+
+  void _showMessage(String text, {SnackBarAction? action}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            text,
+            style: const TextStyle(color: AppTheme.textPrimary),
+          ),
+          action: action,
+          actionOverflowThreshold: 0.5,
+          backgroundColor: AppTheme.surfaceElevated,
+          behavior: SnackBarBehavior.floating,
+          // Acima dos controles, que ficam embaixo.
+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 132),
+          duration: const Duration(seconds: 3),
+          persist: false,
+        ),
+      );
+  }
+
+  /// Nome e tipo (HQ ou mangá) da saga; o tipo define o sentido automático.
+  Future<void> _loadSaga() async {
+    final sagaId = _sagaId;
+    if (sagaId == null || _sagaCache.containsKey(sagaId)) return;
+    try {
+      final row = await Supabase.instance.client
+          .from('sagas')
+          .select('titulo, personagens(editoras(tipo))')
+          .eq('id', sagaId)
+          .maybeSingle();
+      if (row == null) return;
+      _sagaCache[sagaId] = row;
+      if (mounted) setState(() => _saga = row);
+    } catch (_) {
+      // Sem conexão, vale o que foi guardado com o capítulo.
+    }
   }
 
   void _setControlsVisible(bool visible) {
@@ -260,6 +367,7 @@ class _ReaderPageState extends State<ReaderPage> {
   void dispose() {
     _volumeSub?.cancel();
     _screenIdleTimer?.cancel();
+    _openingTimer?.cancel();
     final isActive = identical(_active, this);
     if (isActive) _active = null;
     if (isActive &&
@@ -281,6 +389,7 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   Future<void> _load() async {
+    final sagaReady = _loadSaga();
     try {
       final savedPageFuture = _service.loadSavedPage(_capituloId);
       final comic = await _service.loadChapter(
@@ -293,11 +402,12 @@ class _ReaderPageState extends State<ReaderPage> {
       );
       final savedPage = await savedPageFuture;
       final bookmarks = await _service.loadBookmarks(_capituloId);
+      await _prefsReady;
       if (!mounted) {
         if (comic case CbzComic(:final book)) book.close();
         return;
       }
-      unawaited(_service.rememberOffline(widget.capitulo));
+      unawaited(_rememberOffline(sagaReady));
 
       switch (comic) {
         case CbzComic(:final book):
@@ -306,9 +416,18 @@ class _ReaderPageState extends State<ReaderPage> {
             return;
           }
           final initial = _initialPage(savedPage, book.pageCount);
-          final firstPage = book.getPage(initial - 1)..ignore();
-          final tallPages = await _hasTallPages(book, initial);
-          await firstPage;
+          Uint8List? firstPage;
+          try {
+            firstPage = await book.getPage(initial - 1);
+          } catch (_) {
+            // A própria página mostra o erro e oferece tentar de novo.
+          }
+          // Pela internet, a primeira página aparece sem esperar pela amostra.
+          var tallPages = false;
+          if (_modeOverride == null) {
+            tallPages = firstPage != null && await _isTall(firstPage) ||
+                !book.isRemote && await _hasTallPages(book, initial);
+          }
           if (!mounted) {
             book.close();
             return;
@@ -320,6 +439,14 @@ class _ReaderPageState extends State<ReaderPage> {
             _totalPages = book.pageCount;
             _bookmarks = bookmarks;
           });
+          if (book.isRemote && firstPage != null) {
+            _watchOpening(book);
+            if (!tallPages && _modeOverride == null) {
+              unawaited(_hasTallPages(book, initial).then((tall) {
+                if (tall && mounted) setState(() => _tallPages = true);
+              }));
+            }
+          }
         case PdfComic():
           setState(() {
             _comic = comic;
@@ -357,8 +484,40 @@ class _ReaderPageState extends State<ReaderPage> {
       _loadPreviousChapter();
       _maybePrefetchNext();
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      // Com a edição já na tela, falhar ao procurar a próxima não a esconde.
+      if (mounted && _comic == null) {
+        setState(() => _error = '$e'.replaceFirst('Exception: ', ''));
+      }
     }
+  }
+
+  /// Guarda os dados do capítulo já, e os da saga quando a rede responder.
+  Future<void> _rememberOffline(Future<void> sagaReady) async {
+    await _service.rememberOffline(widget.capitulo);
+    await sagaReady;
+    if (_saga == null) return;
+    await _service.rememberOffline({...widget.capitulo, 'sagas': _saga});
+  }
+
+  /// Mostra a chegada das próximas páginas até dar para virar sem esperar.
+  void _watchOpening(ComicBook book) {
+    final start = _currentPage;
+    bool arrived() {
+      for (var i = start; i < start + 2 && i < book.pageCount; i++) {
+        if (book.getCachedPage(i) == null) return false;
+      }
+      return true;
+    }
+
+    if (arrived()) return;
+    setState(() => _opening = true);
+    _openingTimer = Timer.periodic(const Duration(milliseconds: 250), (timer) {
+      if (arrived() || _currentPage != start || timer.tick > 40) {
+        timer.cancel();
+        _opening = false;
+      }
+      setState(() {});
+    });
   }
 
   /// Baixa o próximo capítulo só perto do fim e fora de dados móveis.
@@ -411,6 +570,14 @@ class _ReaderPageState extends State<ReaderPage> {
           ? initial.clamp(0, book.pageCount - 1)
           : book.pageCount ~/ 2;
       final bytes = await book.getPage(sample);
+      return await _isTall(bytes);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _isTall(Uint8List bytes) async {
+    try {
       final completer = Completer<ui.Image>();
       ui.decodeImageFromList(bytes, completer.complete);
       final image = await completer.future.timeout(const Duration(seconds: 3));
@@ -436,24 +603,33 @@ class _ReaderPageState extends State<ReaderPage> {
 
   /// Marca como lido. Só é chamado quando a pessoa chega ao fim lendo,
   /// nunca por um salto da barra, da grade ou de um marcador.
-  void _completeChapter({bool prompt = true}) {
+  void _completeChapter({bool showEnd = true}) {
     if (_totalPages <= 0) return;
     if (!_finished) {
       _finished = true;
       _currentPage = _totalPages;
       _persistProgress();
     }
-    if (!prompt || _promptedCompletion) return;
-    _promptedCompletion = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _showCompletionPrompt();
-    });
+    if (!showEnd) return;
+    setState(() => _showEnd = true);
+    _checkNextOffline();
+  }
+
+  Future<void> _checkNextOffline() async {
+    final id = _resolvedNextCapitulo?['id'] as String?;
+    if (id == null) return;
+    try {
+      final offline = await _service.isDownloadedOffline(id);
+      if (mounted) setState(() => _nextOffline = offline);
+    } catch (_) {
+      // Sem a resposta, a tela só deixa de mostrar o aviso.
+    }
   }
 
   void _onPageTurned() {
     if (!_isProgrammaticJump && _currentPage >= _totalPages) {
       // Sem aviso aqui: ele cobriria a última página antes de ser lida.
-      _completeChapter(prompt: false);
+      _completeChapter(showEnd: false);
     } else {
       _persistProgress();
     }
@@ -480,27 +656,41 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
+  /// Só conta o arraste que já começou na borda. Na leitura contínua, o embalo
+  /// de chegar ao fim abriria a próxima edição sem a pessoa querer.
+  void _setEdgePull(double value) {
+    _edgePull.value =
+        (value > 0 ? _startedAtLast : _startedAtFirst) ? value : 0;
+  }
+
   bool _onEdgeScroll(ScrollNotification notification) {
     if (notification.depth != 0) return false;
     if (notification is ScrollStartNotification) {
       _edgePull.value = 0;
+      _startedAtFirst = notification.metrics.extentBefore < 1;
+      _startedAtLast = notification.metrics.extentAfter < 1;
     } else if (notification is OverscrollNotification &&
         notification.dragDetails != null) {
-      _edgePull.value += notification.overscroll;
+      _setEdgePull(_edgePull.value + notification.overscroll);
     } else if (notification is ScrollUpdateNotification) {
       final metrics = notification.metrics;
       if (notification.dragDetails != null) {
         // Com rolagem elástica (iOS), o excesso aparece na própria posição.
-        _edgePull.value = metrics.outOfRange
-            ? metrics.pixels -
-                metrics.pixels
-                    .clamp(metrics.minScrollExtent, metrics.maxScrollExtent)
-            : 0;
+        _setEdgePull(
+          metrics.outOfRange
+              ? metrics.pixels -
+                  metrics.pixels
+                      .clamp(metrics.minScrollExtent, metrics.maxScrollExtent)
+              : 0,
+        );
       }
     } else if (notification is ScrollEndNotification) {
       final pull = _edgePull.value;
-      _edgePull.value = 0;
-      if (pull.abs() >= _edgePullThreshold) _onEdgePulled(forward: pull > 0);
+      final released = pull.abs() >= _edgePullThreshold;
+      final target = pull > 0 ? _resolvedNextCapitulo : _previousCapitulo;
+      // Ao abrir a edição vizinha, a página fica afastada até ela entrar.
+      if (!released || target == null) _edgePull.value = 0;
+      if (released) _onEdgePulled(forward: pull > 0);
     }
     return false;
   }
@@ -508,185 +698,90 @@ class _ReaderPageState extends State<ReaderPage> {
   void _onEdgePulled({required bool forward}) {
     final target = forward ? _resolvedNextCapitulo : _previousCapitulo;
     if (forward) {
-      _promptedCompletion = false;
-      _completeChapter(prompt: target == null);
+      _completeChapter(showEnd: target == null);
     }
     if (target == null) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    // Não espera o próximo quadro: com a página parada, ele não viria.
+    scheduleMicrotask(() {
       if (!mounted) return;
       forward ? _openNextChapter(target) : _openPreviousChapter(target);
     });
   }
 
-  Widget _buildEdgePullHint() {
-    return ValueListenableBuilder<double>(
-      valueListenable: _edgePull,
-      builder: (context, pull, _) {
-        if (pull.abs() < 12) return const SizedBox.shrink();
-        final forward = pull > 0;
-        final target = forward ? _resolvedNextCapitulo : _previousCapitulo;
-        final armed = pull.abs() >= _edgePullThreshold;
-        final label = target == null
-            ? (forward ? 'Este é o último capítulo' : 'Este é o primeiro capítulo')
-            : armed
-                ? 'Solte para abrir'
-                : (forward
-                    ? 'Puxe para o próximo capítulo'
-                    : 'Puxe para o capítulo anterior');
-        return IgnorePointer(
-          child: Align(
-            alignment: const Alignment(0, 0.7),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: armed && target != null
-                    ? Theme.of(context).colorScheme.primary
-                    : Colors.black87,
-                borderRadius: BorderRadius.circular(24),
-              ),
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                child: Text(
-                  label,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-    );
+  /// Páginas à mostra: uma, ou duas na página dupla.
+  List<int> _visiblePages(ReaderMode mode) {
+    if (mode != ReaderMode.doublePage || _comic is! CbzComic) {
+      return [_currentPage];
+    }
+    return [
+      for (final i in _spreadPages(_currentPage ~/ 2, _totalPages)) i + 1,
+    ];
   }
 
-  Future<void> _saveSagaReaction(int nota) async {
-    final userId = Supabase.instance.client.auth.currentUser?.id;
-    final sagaId = widget.capitulo['saga_id'] as String?;
-    if (userId == null || sagaId == null) return;
-    await Supabase.instance.client.from('avaliacoes').upsert({
-      'usuario_id': userId,
-      'saga_id': sagaId,
-      'nota': nota,
-      'atualizado_em': DateTime.now().toUtc().toIso8601String(),
-    });
-  }
-
-  Future<void> _showCompletionPrompt() async {
-    final next = _resolvedNextCapitulo;
-    await showModalBottomSheet<void>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'Capítulo concluído!',
-                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
+  Future<void> _toggleBookmark(ReaderMode mode) async {
+    final marked = _visiblePages(mode).where(_bookmarks.contains).toList();
+    final page = _currentPage;
+    final uid = Supabase.instance.client.auth.currentUser?.id;
+    var updated = _bookmarks;
+    for (final p in marked.isEmpty ? [page] : marked) {
+      updated = await _service.toggleBookmark(_capituloId, p);
+    }
+    if (mounted) setState(() => _bookmarks = updated);
+    if (marked.isEmpty) {
+      _showMessage(
+        'Página $page marcada.',
+        action: uid == null
+            ? null
+            : SnackBarAction(
+                label: 'Adicionar nota',
+                textColor: AppTheme.textPrimary,
+                onPressed: () => _editBookmarkNote(page),
               ),
-              const SizedBox(height: 4),
-              const Text('O que está achando desta saga?'),
-              const SizedBox(height: 14),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  ActionChip(
-                    label: const Text('❤️ Amei'),
-                    onPressed: () async {
-                      await _saveSagaReaction(2);
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                    },
-                  ),
-                  ActionChip(
-                    label: const Text('👍 Curti'),
-                    onPressed: () async {
-                      await _saveSagaReaction(1);
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                    },
-                  ),
-                  ActionChip(
-                    label: const Text('👎 Não curti'),
-                    onPressed: () async {
-                      await _saveSagaReaction(-1);
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                    },
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: () {
-                      Navigator.of(ctx).pop();
-                      showChapterCommentsSheet(
-                        context,
-                        capituloId: _capituloId,
-                        capituloTitulo: _titulo,
-                      );
-                    },
-                    icon: const Icon(Icons.forum_outlined, size: 18),
-                    label: const Text('Comentários'),
-                  ),
-                  if (next != null)
-                    FilledButton.icon(
-                      onPressed: () {
-                        Navigator.of(ctx).pop();
-                        _openNextChapter(next);
-                      },
-                      icon: const Icon(Icons.arrow_forward_rounded, size: 18),
-                      label: const Text('Próximo capítulo'),
-                    ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _toggleBookmark() async {
-    final already = _bookmarks.contains(_currentPage);
-    final client = Supabase.instance.client;
-    final uid = client.auth.currentUser?.id;
-
-    if (already) {
-      final updated = await _service.toggleBookmark(_capituloId, _currentPage);
-      if (uid != null) {
-        await client
+      );
+    }
+    if (uid == null) return;
+    try {
+      if (marked.isEmpty) {
+        await _saveBookmark(uid, page, '');
+      } else {
+        await Supabase.instance.client
             .from('marcadores_leitura')
             .delete()
             .eq('usuario_id', uid)
             .eq('capitulo_id', _capituloId)
-            .eq('pagina', _currentPage);
+            .inFilter('pagina', marked);
       }
-      if (mounted) setState(() => _bookmarks = updated);
-      return;
+    } catch (_) {
+      // Sem conexão, a marcação continua guardada neste aparelho.
     }
+  }
 
-    final noteCtrl = TextEditingController();
+  Future<void> _saveBookmark(String uid, int page, String nota) =>
+      Supabase.instance.client.from('marcadores_leitura').upsert(
+        {
+          'usuario_id': uid,
+          'capitulo_id': _capituloId,
+          'pagina': page,
+          'nota': nota,
+        },
+        onConflict: 'usuario_id,capitulo_id,pagina',
+      );
+
+  Future<void> _editBookmarkNote(int page) async {
+    final uid = Supabase.instance.client.auth.currentUser?.id;
+    if (uid == null || !mounted) return;
+    var note = '';
     final save = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('Marcar página $_currentPage'),
+        title: Text('Nota da página $page'),
         content: TextField(
-          controller: noteCtrl,
+          autofocus: true,
+          onChanged: (v) => note = v,
           maxLines: 2,
           maxLength: 140,
           decoration: const InputDecoration(
-            hintText: 'Nota pessoal (opcional)...',
+            hintText: 'Só você vê esta nota',
             border: OutlineInputBorder(),
           ),
         ),
@@ -702,22 +797,20 @@ class _ReaderPageState extends State<ReaderPage> {
         ],
       ),
     );
-    if (save != true || !mounted) return;
-
-    final updated = await _service.toggleBookmark(_capituloId, _currentPage);
-    if (uid != null) {
-      await client.from('marcadores_leitura').upsert(
-        {
-          'usuario_id': uid,
-          'capitulo_id': _capituloId,
-          'pagina': _currentPage,
-          'nota': noteCtrl.text.trim(),
-        },
-        onConflict: 'usuario_id,capitulo_id,pagina',
-      );
+    if (save != true || note.trim().isEmpty) return;
+    try {
+      await _saveBookmark(uid, page, note.trim());
+    } catch (_) {
+      _showMessage('A nota não foi salva. Confira a internet.');
     }
-    if (mounted) setState(() => _bookmarks = updated);
   }
+
+  /// Páginas (a partir de 0) de cada abertura. A capa fica sozinha, como no
+  /// impresso, e as seguintes formam os pares 2 e 3, 4 e 5.
+  static List<int> _spreadPages(int spread, int total) => [
+        for (final i in [spread * 2 - 1, spread * 2])
+          if (i >= 0 && i < total) i,
+      ];
 
   void _jumpToPage(int page, ReaderMode mode) {
     setState(() => _currentPage = page);
@@ -732,50 +825,11 @@ class _ReaderPageState extends State<ReaderPage> {
       if (mode == ReaderMode.single) {
         _pageController?.jumpToPage(page - 1);
       } else {
-        _doublePageController?.jumpToPage((page - 1) ~/ 2);
+        _doublePageController?.jumpToPage(page ~/ 2);
       }
       _isProgrammaticJump = false;
     }
     _persistProgress();
-  }
-
-  void _showBookmarksSheet(ReaderMode mode) {
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (ctx) {
-        return SafeArea(
-          top: false,
-          child: _bookmarks.isEmpty
-              ? const Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Text('Nenhuma página marcada neste capítulo.'),
-                )
-              : ListView(
-                  shrinkWrap: true,
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
-                  children: [
-                    Text(
-                      'Marcadores',
-                      style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.bold,
-                          ),
-                    ),
-                    const SizedBox(height: 8),
-                    ..._bookmarks.map(
-                      (page) => ListTile(
-                        leading: const Icon(Icons.bookmark_rounded),
-                        title: Text('Página $page'),
-                        onTap: () {
-                          Navigator.of(ctx).pop();
-                          _jumpToPage(page, mode);
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-        );
-      },
-    );
   }
 
   ReaderMode _effectiveMode(BuildContext context) {
@@ -787,213 +841,303 @@ class _ReaderPageState extends State<ReaderPage> {
     }
     if (_tallPages) return ReaderMode.webtoon;
     final size = MediaQuery.sizeOf(context);
-    return size.width >= 840 && size.width > size.height
+    return size.width >= readerWideBreakpoint && size.width > size.height
         ? ReaderMode.doublePage
         : ReaderMode.single;
   }
 
+  static const _barHeight = 60.0;
+  static const _bottomBarHeight = 116.0;
+  static const _wideBarHeight = 64.0;
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final comic = _comic;
     final mode = _effectiveMode(context);
-    final isPdf = comic is PdfComic;
+    final wide = MediaQuery.sizeOf(context).width >= readerWideBreakpoint;
+    final safe = MediaQuery.paddingOf(context);
+    final topHeight = safe.top + _barHeight;
+    final bottomHeight =
+        safe.bottom + (wide ? _wideBarHeight : _bottomBarHeight);
+    final bars = EdgeInsets.only(top: topHeight, bottom: bottomHeight);
+    final showControls = _showControls || comic == null;
+    if (!_isZoomed) _insetPage = showControls;
 
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: Listener(
-        onPointerDown: (_) => _holdScreen(),
-        child: Focus(
-        autofocus: true,
-        onKeyEvent: (_, event) => _handleKey(event, mode),
-        child: Stack(
-          children: [
-            if (_error != null)
-              Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.error_outline_rounded,
-                          size: 48, color: Colors.redAccent),
-                      const SizedBox(height: 12),
-                      Text(
-                        _error!,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: Colors.white),
-                      ),
-                      const SizedBox(height: 16),
-                      FilledButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        child: const Text('Voltar'),
-                      ),
-                    ],
-                  ),
-                ),
-              )
-            else if (comic == null)
-              Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    SizedBox(
-                      width: 220,
-                      child: LinearProgressIndicator(
-                        value: _progress > 0 && _progress < 1 ? _progress : null,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      _progress < 0
-                          ? 'Baixando...'
-                          : _progress < 1
-                              ? 'Baixando... ${(_progress * 100).toStringAsFixed(0)}%'
-                              : 'Abrindo arquivo...',
-                      style: const TextStyle(color: Colors.white70),
-                    ),
-                  ],
-                ),
-              )
-            else
-              switch (comic) {
-                CbzComic(:final book) =>
-                  NotificationListener<ScrollNotification>(
-                    onNotification: _onEdgeScroll,
+    final Widget content;
+    if (_error != null) {
+      content = Padding(padding: bars, child: _buildLoadError(_error!));
+    } else {
+      content = switch (comic) {
+        null => Padding(padding: bars, child: _buildLoading()),
+        CbzComic(:final book) => _buildPullable(
+            mode,
+            mode == ReaderMode.webtoon
+                ? _buildCbzView(book, mode)
+                : AnimatedPadding(
+                    padding: _insetPage ? bars : EdgeInsets.zero,
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOut,
                     child: _buildCbzView(book, mode),
                   ),
-                PdfComic(:final bytes, :final localPath) =>
-                  _buildPdfView(bytes, localPath, mode),
-              },
+          ),
+        PdfComic(:final bytes, :final localPath) =>
+          _buildPdfView(bytes, localPath, mode),
+      };
+    }
 
-            Positioned.fill(child: _buildEdgePullHint()),
-
-            if (comic == null && _error == null)
-              const Positioned(
-                top: 0,
-                left: 0,
-                child: SafeArea(child: BackButton(color: Colors.white)),
-              ),
-
-            if (_dimmerOpacity > 0.01)
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: ColoredBox(
-                    color: Colors.black.withValues(alpha: _dimmerOpacity),
-                  ),
-                ),
-              ),
-
-            if (comic != null &&
-                _showControls &&
-                mode != ReaderMode.webtoon &&
-                MediaQuery.sizeOf(context).width >= 840) ...[
-              _buildSideButton(mode, left: true),
-              _buildSideButton(mode, left: false),
-            ],
-
-            if (comic != null)
-              Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                child: IgnorePointer(
-                  ignoring: !_showControls,
-                  child: AnimatedOpacity(
-                    opacity: _showControls ? 1.0 : 0.0,
-                    duration: const Duration(milliseconds: 180),
-                    child: AppBar(
-                      backgroundColor: Colors.black.withValues(alpha: 0.78),
-                      title: Text(_titulo, overflow: TextOverflow.ellipsis),
-                      actions: [
-                        if (comic is CbzComic)
-                          IconButton(
-                            tooltip: 'Grade de páginas',
-                            icon: const Icon(Icons.grid_view_rounded),
-                            onPressed: () =>
-                                _showThumbnailsSheet(comic.book, mode),
-                          ),
-                        IconButton(
-                          tooltip: 'Comentários',
-                          icon: const Icon(Icons.forum_outlined),
-                          onPressed: () => showChapterCommentsSheet(
-                            context,
-                            capituloId: _capituloId,
-                            capituloTitulo: _titulo,
-                            allowSpoilers:
-                                _totalPages > 0 && _currentPage >= _totalPages,
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Marcar página',
-                          icon: Icon(
-                            _bookmarks.contains(_currentPage)
-                                ? Icons.bookmark_rounded
-                                : Icons.bookmark_border_rounded,
-                          ),
-                          onPressed: _toggleBookmark,
-                        ),
-                        IconButton(
-                          tooltip: 'Configurações do leitor',
-                          icon: const Icon(Icons.tune_rounded),
-                          onPressed: () => _showReaderSettingsSheet(mode, isPdf),
-                        ),
-                      ],
+    return PopScope(
+      canPop: !_showEnd,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) setState(() => _showEnd = false);
+      },
+      child: Scaffold(
+        backgroundColor: AppTheme.bgInk,
+        body: Listener(
+          onPointerDown: (_) => _holdScreen(),
+          child: Focus(
+            autofocus: true,
+            onKeyEvent: (_, event) => _handleKey(event, mode),
+            child: Stack(
+              children: [
+                Positioned.fill(child: content),
+                if (comic != null &&
+                    showControls &&
+                    mode != ReaderMode.webtoon &&
+                    wide) ...[
+                  _buildSideButton(mode, left: true),
+                  _buildSideButton(mode, left: false),
+                ],
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: _buildFading(
+                    showControls,
+                    ReaderTopBar(
+                      title: _sagaTitle ?? _edition,
+                      subtitle: _sagaTitle == null ? '' : _edition,
+                      onBack: () => Navigator.of(context).pop(),
+                      actions: wide && comic != null
+                          ? _buildActions(mode, wide: true)
+                          : const [],
                     ),
                   ),
                 ),
-              ),
-
-            if (comic != null && _totalPages > 0)
-              Positioned(
-                bottom: 0,
-                left: 0,
-                right: 0,
-                child: IgnorePointer(
-                  ignoring: !_showControls,
-                  child: AnimatedOpacity(
-                    opacity: _showControls ? 1.0 : 0.0,
-                    duration: const Duration(milliseconds: 180),
-                    child: Container(
-                  color: Colors.black.withValues(alpha: 0.75),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  child: SafeArea(
-                    top: false,
-                    child: Row(
-                      children: [
-                        Text(
-                          '$_currentPage / $_totalPages',
-                          style: theme.textTheme.bodyMedium
-                              ?.copyWith(color: Colors.white),
-                        ),
-                        Expanded(
-                          child: Directionality(
-                            textDirection:
-                                (_isRtl && !isPdf && mode != ReaderMode.webtoon)
-                                    ? TextDirection.rtl
-                                    : TextDirection.ltr,
-                            child: Slider(
-                              value: _currentPage.clamp(1, _totalPages).toDouble(),
-                              min: 1,
-                              max: _totalPages.toDouble(),
-                              divisions: _totalPages > 1 ? _totalPages - 1 : null,
-                              onChanged: (val) => _jumpToPage(val.round(), mode),
-                              onChangeEnd: (_) => _persistProgress(),
-                            ),
-                          ),
-                        ),
-                      ],
+                if (comic != null && _totalPages > 0)
+                  Positioned(
+                    bottom: 0,
+                    left: 0,
+                    right: 0,
+                    height: bottomHeight,
+                    child: _buildFading(
+                      showControls,
+                      _buildBottomBar(comic, mode, wide: wide),
                     ),
                   ),
-                ),
+                if (_showEnd) Positioned.fill(child: _buildEndScreen()),
+                if (_dimmerOpacity > 0.01)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: ColoredBox(
+                        color: Colors.black.withValues(alpha: _dimmerOpacity),
+                      ),
+                    ),
                   ),
-                ),
-              ),
-          ],
+              ],
+            ),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildFading(bool visible, Widget child) {
+    return IgnorePointer(
+      ignoring: !visible,
+      child: ExcludeSemantics(
+        excluding: !visible,
+        child: AnimatedOpacity(
+          opacity: visible ? 1 : 0,
+          duration: const Duration(milliseconds: 180),
+          child: MediaQuery.withClampedTextScaling(
+            maxScaleFactor: 1.2,
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLoading() {
+    final p = _progress;
+    return PagePending(
+      label: p > 0 && p < 1
+          ? 'Baixando a edição, ${(p * 100).round()}%'
+          : p < 0
+              ? 'Baixando a edição'
+              : 'Abrindo a edição',
+      progress: p > 0 && p < 1 ? p : null,
+    );
+  }
+
+  Widget _buildLoadError(String message) {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(32),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 360),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Esta edição não abriu',
+                style: Theme.of(context).textTheme.headlineMedium,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                message,
+                style: const TextStyle(
+                  fontSize: 16,
+                  height: 1.45,
+                  color: AppTheme.textMuted,
+                ),
+              ),
+              const SizedBox(height: 24),
+              FilledButton.icon(
+                onPressed: () {
+                  setState(() {
+                    _error = null;
+                    _progress = 0;
+                  });
+                  _load();
+                },
+                style: FilledButton.styleFrom(minimumSize: const Size(0, 52)),
+                icon: const Icon(Icons.refresh_rounded),
+                label: const Text('Tentar de novo'),
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton(
+                onPressed: () => Navigator.of(context).pop(),
+                style: readerSecondaryButton,
+                child: const Text('Voltar'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPullable(ReaderMode mode, Widget child) {
+    final webtoon = mode == ReaderMode.webtoon;
+    return EdgePullLayer(
+      pull: _edgePull,
+      threshold: _edgePullThreshold,
+      axis: webtoon ? Axis.vertical : Axis.horizontal,
+      reverse: !webtoon && _isRtl,
+      next: _resolvedNextCapitulo,
+      previous: _previousCapitulo,
+      child: NotificationListener<ScrollNotification>(
+        onNotification: _onEdgeScroll,
+        child: ScrollConfiguration(
+          // A página já se afasta ao puxar; o efeito do sistema sobraria.
+          behavior:
+              ScrollConfiguration.of(context).copyWith(overscroll: false),
+          child: child,
+        ),
+      ),
+    );
+  }
+
+  List<ReaderAction> _buildActions(ReaderMode mode, {required bool wide}) {
+    final marked = _visiblePages(mode).any(_bookmarks.contains);
+    return [
+      ReaderAction(
+        label: 'Páginas',
+        icon: Icons.grid_view_rounded,
+        onPressed: () => _showPagesSheet(mode),
+      ),
+      ReaderAction(
+        label: marked ? 'Marcada' : 'Marcar',
+        icon: marked ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
+        active: marked,
+        onPressed: () => _toggleBookmark(mode),
+      ),
+      ReaderAction(
+        label: 'Comentários',
+        icon: Icons.forum_outlined,
+        onPressed: () => showChapterCommentsSheet(
+          context,
+          capituloId: _capituloId,
+          capituloTitulo: _edition,
+          allowSpoilers: _totalPages > 0 && _currentPage >= _totalPages,
+        ),
+      ),
+      ReaderAction(
+        label: 'Ajustes',
+        icon: Icons.tune_rounded,
+        onPressed: _showSettingsSheet,
+      ),
+      if (wide && supportsFullscreen)
+        const ReaderAction(
+          label: 'Tela cheia',
+          icon: Icons.fullscreen_rounded,
+          onPressed: toggleFullscreen,
+        ),
+    ];
+  }
+
+  Widget _buildBottomBar(
+    LoadedComic comic,
+    ReaderMode mode, {
+    required bool wide,
+  }) {
+    if (_opening && comic is CbzComic) {
+      return OpeningProgress(
+        current: _currentPage,
+        ready: [
+          for (var i = 0; i < comic.book.pageCount; i++)
+            comic.book.getCachedPage(i) != null,
+        ],
+      );
+    }
+    return ReaderBottomBar(
+      position: '${_visiblePages(mode).join(' e ')} de $_totalPages',
+      currentPage: _currentPage,
+      totalPages: _totalPages,
+      rtl: _isRtl && comic is CbzComic && mode != ReaderMode.webtoon,
+      onSeek: (page) => _jumpToPage(page, mode),
+      actions: wide ? const [] : _buildActions(mode, wide: false),
+      showKeyHints: supportsFullscreen &&
+          mode != ReaderMode.webtoon &&
+          MediaQuery.sizeOf(context).width >= 1080,
+    );
+  }
+
+  Widget _buildEnd() {
+    final next = _resolvedNextCapitulo;
+    return EndOfEdition(
+      capitulo: widget.capitulo,
+      sagaTitle: _sagaTitle,
+      next: next,
+      nextOffline: _nextOffline,
+      isGuide: widget.fila != null,
+      onNext: () {
+        if (next == null) return;
+        _completeChapter(showEnd: false);
+        _openNextChapter(next);
+      },
+      onExit: () => Navigator.of(context).pop(),
+    );
+  }
+
+  Widget _buildEndScreen() {
+    return EndOfEditionScreen(
+      label: widget.capitulo['numero'] == null
+          ? 'Leitura concluída'
+          : '${editionLabel(widget.capitulo)} lida',
+      onClose: () => Navigator.of(context).pop(),
+      child: _buildEnd(),
     );
   }
 
@@ -1001,22 +1145,14 @@ class _ReaderPageState extends State<ReaderPage> {
     final rtl = _isRtl && _comic is! PdfComic;
     final forward = left == rtl;
     return Positioned(
-      left: left ? 12 : null,
-      right: left ? null : 12,
+      left: left ? 24 : null,
+      right: left ? null : 24,
       top: 0,
       bottom: 0,
       child: Center(
-        child: IconButton(
-          tooltip: forward ? 'Próxima página' : 'Página anterior',
-          style: IconButton.styleFrom(
-            backgroundColor: Colors.black.withValues(alpha: 0.7),
-            foregroundColor: Colors.white,
-            fixedSize: const Size(48, 48),
-          ),
-          icon: Icon(
-            left ? Icons.chevron_left_rounded : Icons.chevron_right_rounded,
-            size: 30,
-          ),
+        child: ReaderSideButton(
+          left: left,
+          forward: forward,
           onPressed: () => _stepPage(forward ? 1 : -1, mode),
         ),
       ),
@@ -1035,6 +1171,10 @@ class _ReaderPageState extends State<ReaderPage> {
       return KeyEventResult.handled;
     }
     if (_comic == null) return KeyEventResult.ignored;
+    if (key == LogicalKeyboardKey.keyF && supportsFullscreen) {
+      if (event is KeyDownEvent) toggleFullscreen();
+      return KeyEventResult.handled;
+    }
 
     final shift = HardwareKeyboard.instance.isShiftPressed;
     final back = key == LogicalKeyboardKey.pageUp ||
@@ -1044,7 +1184,7 @@ class _ReaderPageState extends State<ReaderPage> {
         key == LogicalKeyboardKey.arrowDown ||
         (key == LogicalKeyboardKey.space && !shift);
 
-    if (mode == ReaderMode.webtoon && _comic is CbzComic) {
+    if (mode == ReaderMode.webtoon && _comic is CbzComic && !_showEnd) {
       if (!back && !forward) return KeyEventResult.ignored;
       final arrow = key == LogicalKeyboardKey.arrowUp ||
           key == LogicalKeyboardKey.arrowDown;
@@ -1097,7 +1237,7 @@ class _ReaderPageState extends State<ReaderPage> {
     _pageController =
         PageController(initialPage: _currentPage - 1, keepPage: false);
     _doublePageController =
-        PageController(initialPage: (_currentPage - 1) ~/ 2, keepPage: false);
+        PageController(initialPage: _currentPage ~/ 2, keepPage: false);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       for (final controller in old) {
         controller?.dispose();
@@ -1151,97 +1291,64 @@ class _ReaderPageState extends State<ReaderPage> {
     return _cachedPdfWidget!;
   }
 
-  Widget _buildWebtoonEndFooter(BuildContext context) {
-    final next = _resolvedNextCapitulo;
-    final theme = Theme.of(context);
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 20, 16, 88),
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: const Color(0xFF14161D),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFF262A36)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            'Fim do capítulo',
-            style: theme.textTheme.titleMedium?.copyWith(
-              color: Colors.white,
-              fontWeight: FontWeight.bold,
-            ),
+  Widget _buildWebtoonEndFooter() {
+    return ColoredBox(
+      color: AppTheme.bgInk,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: Padding(
+            // Sobra embaixo para os controles não cobrirem o último botão.
+            padding: const EdgeInsets.fromLTRB(20, 32, 20, 152),
+            child: _buildEnd(),
           ),
-          const SizedBox(height: 4),
-          const Text(
-            'O que achou desta saga?',
-            style: TextStyle(color: Colors.white70, fontSize: 13),
-          ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              ActionChip(
-                label: const Text('❤️ Amei'),
-                onPressed: () {
-                  _saveSagaReaction(2);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Avaliação salva!')),
-                  );
-                },
-              ),
-              ActionChip(
-                label: const Text('👍 Curti'),
-                onPressed: () {
-                  _saveSagaReaction(1);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Avaliação salva!')),
-                  );
-                },
-              ),
-              ActionChip(
-                label: const Text('👎 Não curti'),
-                onPressed: () {
-                  _saveSagaReaction(-1);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Avaliação salva!')),
-                  );
-                },
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              OutlinedButton.icon(
-                onPressed: () => showChapterCommentsSheet(
-                  context,
-                  capituloId: _capituloId,
-                  capituloTitulo: _titulo,
-                ),
-                icon: const Icon(Icons.forum_outlined, size: 18),
-                label: const Text('Comentários'),
-              ),
-              if (next != null)
-                FilledButton.icon(
-                  onPressed: () {
-                    _completeChapter(prompt: false);
-                    _openNextChapter(next);
-                  },
-                  icon: const Icon(Icons.arrow_forward_rounded, size: 18),
-                  label: const Text('Próximo capítulo'),
-                ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          _ChapterEndCommentsPreview(capituloId: _capituloId),
-        ],
+        ),
       ),
     );
+  }
+
+  Widget _buildPageImage(
+    ComicBook book,
+    int index,
+    ReaderMode mode, {
+    BoxFit fit = BoxFit.contain,
+    AlignmentGeometry alignment = Alignment.center,
+    double? placeholderHeight,
+    VoidCallback? onReady,
+    bool fullResolution = false,
+    int? splitHalf,
+    void Function(int width, int height)? onDimensions,
+  }) {
+    return ReaderPageImage(
+      book: book,
+      index: index,
+      fit: fit,
+      alignment: alignment,
+      placeholderHeight: placeholderHeight,
+      onReady: onReady,
+      fullResolution: fullResolution,
+      splitHalf: splitHalf,
+      onDimensions: onDimensions,
+      loadingBuilder: (_) => PagePending(page: index + 1, alignment: alignment),
+      errorBuilder: (_, error, retry) => PageFailed(
+        page: index + 1,
+        error: error,
+        readyRange: _readyBefore(book, index),
+        alignment: alignment,
+        onRetry: retry,
+        onGoTo: (page) => _jumpToPage(page, mode),
+      ),
+    );
+  }
+
+  /// Páginas seguidas que já chegaram, terminando logo antes de [index].
+  (int, int)? _readyBefore(ComicBook book, int index) {
+    var first = index;
+    while (first > 0 &&
+        (!book.isRemote || book.getCachedPage(first - 1) != null)) {
+      first--;
+    }
+    return first == index ? null : (first + 1, index);
   }
 
   Widget _buildCbzView(ComicBook book, ReaderMode mode) {
@@ -1270,13 +1377,14 @@ class _ReaderPageState extends State<ReaderPage> {
               _persistProgress();
             },
             onReachedEnd: () {
-              if (!_finished) setState(() => _completeChapter(prompt: false));
+              if (!_finished) setState(() => _completeChapter(showEnd: false));
             },
-            footer: _buildWebtoonEndFooter(context),
+            footer: _buildWebtoonEndFooter(),
             pageBuilder: (context, index, placeholderHeight, onReady) =>
-                _LazyCbzImage(
-              book: book,
-              index: index,
+                _buildPageImage(
+              book,
+              index,
+              mode,
               fit: BoxFit.fitWidth,
               placeholderHeight: placeholderHeight,
               onReady: onReady,
@@ -1295,7 +1403,7 @@ class _ReaderPageState extends State<ReaderPage> {
 
   Widget _buildPagedView(ComicBook book, ReaderMode mode) {
     if (mode == ReaderMode.doublePage) {
-      final spreadCount = (book.pageCount / 2).ceil();
+      final spreadCount = book.pageCount ~/ 2 + 1;
       return PageView.builder(
         key: ValueKey('double_$_capituloId'),
         controller: _doublePageController,
@@ -1307,43 +1415,41 @@ class _ReaderPageState extends State<ReaderPage> {
         onPageChanged: (spreadIdx) {
           final isLastSpread = spreadIdx >= spreadCount - 1;
           setState(() {
-            _currentPage =
-                isLastSpread ? book.pageCount : (spreadIdx * 2) + 1;
+            _currentPage = isLastSpread
+                ? book.pageCount
+                : _spreadPages(spreadIdx, book.pageCount).first + 1;
             _isZoomed = false;
           });
           _onPageTurned();
         },
         itemBuilder: (context, spreadIdx) {
-          final leftIdx = spreadIdx * 2;
-          final rightIdx = leftIdx + 1;
-          final firstPage = Expanded(
-            child: _LazyCbzImage(
-              book: book,
-              index: leftIdx,
-              fit: BoxFit.contain,
-              fullResolution: _isZoomed,
-            ),
-          );
-          final secondPage = rightIdx < book.pageCount
-              ? Expanded(
-                  child: _LazyCbzImage(
-                    book: book,
-                    index: rightIdx,
-                    fit: BoxFit.contain,
-                    fullResolution: _isZoomed,
-                  ),
-                )
-              : const Spacer();
+          final pages = _spreadPages(spreadIdx, book.pageCount);
+          final onScreen = _isRtl ? pages.reversed.toList() : pages;
           return _FocalZoomContainer(
-            active: spreadIdx == (_currentPage - 1) ~/ 2,
+            active: spreadIdx == _currentPage ~/ 2,
             onTapPosition: (dx, width) => _handleTapZone(dx, width, mode),
+            onSwipe: (dx) => _handleSwipe(dx, mode),
             onZoomChanged: (z) {
               if (_isZoomed != z) setState(() => _isZoomed = z);
             },
             child: Row(
-              children: _isRtl
-                  ? [secondPage, firstPage]
-                  : [firstPage, secondPage],
+              children: [
+                for (final (i, page) in onScreen.indexed)
+                  Expanded(
+                    child: _buildPageImage(
+                      book,
+                      page,
+                      mode,
+                      // As duas páginas se encostam no meio, como no impresso.
+                      alignment: onScreen.length == 1
+                          ? Alignment.center
+                          : i == 0
+                              ? Alignment.centerRight
+                              : Alignment.centerLeft,
+                      fullResolution: _isZoomed,
+                    ),
+                  ),
+              ],
             ),
           );
         },
@@ -1389,14 +1495,15 @@ class _ReaderPageState extends State<ReaderPage> {
         return _FocalZoomContainer(
           active: v.pageIdx == _currentPage - 1,
           onTapPosition: (dx, width) => _handleTapZone(dx, width, mode),
+          onSwipe: (dx) => _handleSwipe(dx, mode),
           onZoomChanged: (z) {
             if (_isZoomed != z) setState(() => _isZoomed = z);
           },
           child: Center(
-            child: _LazyCbzImage(
-              book: book,
-              index: v.pageIdx,
-              fit: BoxFit.contain,
+            child: _buildPageImage(
+              book,
+              v.pageIdx,
+              mode,
               splitHalf: v.half,
               fullResolution: _isZoomed && v.pageIdx == _currentPage - 1,
               onDimensions: _splitDoublePages
@@ -1437,6 +1544,16 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
+  void _handleSwipe(double dx, ReaderMode mode) {
+    final forward = (dx < 0) != _isRtl;
+    final atEdge = forward ? _isAtLastPage(mode) : _currentPage <= 1;
+    if (!atEdge) {
+      _stepPage(forward ? 1 : -1, mode);
+    } else if (dx.abs() >= _edgePullThreshold) {
+      _onEdgePulled(forward: forward);
+    }
+  }
+
   bool _isAtLastPage(ReaderMode mode) {
     if (_totalPages <= 0 || _currentPage < _totalPages) return false;
     final ctrl = _pageController;
@@ -1452,14 +1569,22 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   void _stepPage(int delta, ReaderMode mode) {
-    if (delta > 0 && _isAtLastPage(mode)) {
-      // Avançar a partir da última página também conclui, mesmo após um salto.
-      _promptedCompletion = false;
-      _completeChapter();
+    if (_showEnd) {
+      final next = _resolvedNextCapitulo;
+      if (delta < 0) {
+        setState(() => _showEnd = false);
+      } else if (next != null) {
+        _openNextChapter(next);
+      }
       return;
     }
     if (mode == ReaderMode.webtoon && _comic is CbzComic) {
       _webtoonKey.currentState?.scrollByViewport(delta * 0.85);
+      return;
+    }
+    if (delta > 0 && _isAtLastPage(mode)) {
+      // Avançar a partir da última página também conclui, mesmo após um salto.
+      _completeChapter();
       return;
     }
     if (_comic is PdfComic) {
@@ -1474,7 +1599,7 @@ class _ReaderPageState extends State<ReaderPage> {
       final ctrl = _doublePageController;
       if (ctrl == null || !ctrl.hasClients) return;
       final next = (ctrl.page?.round() ?? 0) + delta;
-      final maxPage = ((_totalPages / 2).ceil() - 1).clamp(0, 9999);
+      final maxPage = _totalPages ~/ 2;
       if (next >= 0 && next <= maxPage) {
         ctrl.animateToPage(
           next,
@@ -1498,272 +1623,87 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
-  void _showThumbnailsSheet(ComicBook book, ReaderMode mode) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.grey[900],
-      builder: (ctx) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.65,
-        maxChildSize: 0.9,
-        builder: (_, scrollCtrl) => Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(14),
-              child: Text(
-                'Páginas (${book.pageCount})',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 16,
-                ),
-              ),
-            ),
-            Expanded(
-              child: GridView.builder(
-                controller: scrollCtrl,
-                padding: const EdgeInsets.all(12),
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 3,
-                  mainAxisSpacing: 10,
-                  crossAxisSpacing: 10,
-                  childAspectRatio: 0.68,
-                ),
-                itemCount: book.pageCount,
-                itemBuilder: (_, idx) {
-                  final pageNum = idx + 1;
-                  final isCurrent = pageNum == _currentPage;
-                  return InkWell(
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      _jumpToPage(pageNum, mode);
-                    },
-                    child: Container(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: isCurrent
-                              ? Theme.of(context).colorScheme.primary
-                              : Colors.white24,
-                          width: isCurrent ? 2.5 : 1,
-                        ),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          _LazyCbzImage(
-                            book: book,
-                            index: idx,
-                            fit: BoxFit.cover,
-                            cacheWidth: 220,
-                          ),
-                          Positioned(
-                            bottom: 4,
-                            right: 4,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: Colors.black87,
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: Text(
-                                '$pageNum',
-                                style: const TextStyle(
-                                    color: Colors.white, fontSize: 11),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
+  void _showPagesSheet(ReaderMode mode) {
+    final comic = _comic;
+    showReaderSheet(
+      context,
+      (_) => PagesSheet(
+        book: comic is CbzComic ? comic.book : null,
+        pageCount: _totalPages,
+        currentPage: _currentPage,
+        bookmarks: _bookmarks,
+        onSelected: (page) => _jumpToPage(page, mode),
       ),
     );
   }
 
-  void _showReaderSettingsSheet(ReaderMode mode, bool isPdf) {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.grey[900],
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Configurações do Leitor',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                SegmentedButton<ReaderMode>(
-                  segments: [
-                    const ButtonSegment(
-                      value: ReaderMode.single,
-                      label: Text('Única'),
-                      icon: Icon(Icons.crop_portrait_rounded, size: 16),
-                    ),
-                    if (!isPdf)
-                      const ButtonSegment(
-                        value: ReaderMode.doublePage,
-                        label: Text('Dupla'),
-                        icon: Icon(Icons.menu_book_rounded, size: 16),
-                      ),
-                    const ButtonSegment(
-                      value: ReaderMode.webtoon,
-                      label: Text('Webtoon'),
-                      icon: Icon(Icons.view_day_rounded, size: 16),
-                    ),
-                  ],
-                  selected: {_effectiveMode(context)},
-                  onSelectionChanged: (s) {
-                    final m = s.first;
-                    setState(() {
-                      _modeOverride = m;
-                      _isZoomed = false;
-                    });
-                    setSheetState(() {});
-                    _savePreferredMode(m);
-                  },
-                ),
-                const SizedBox(height: 8),
-                if (!isPdf && _effectiveMode(context) != ReaderMode.webtoon)
-                  SwitchListTile(
-                    title: const Text('Leitura Direita → Esquerda (Mangá)',
-                        style: TextStyle(color: Colors.white)),
-                    value: _isRtl,
-                    onChanged: (v) {
-                      setState(() => _isRtl = v);
-                      setSheetState(() {});
-                      _savePreferredRtl(v);
-                    },
-                  ),
-                if (mode != ReaderMode.webtoon)
-                  SwitchListTile(
-                    title: const Text('Toque nas laterais para virar página',
-                        style: TextStyle(color: Colors.white)),
-                    value: _tapZonesEnabled,
-                    onChanged: (v) async {
-                      setState(() => _tapZonesEnabled = v);
-                      setSheetState(() {});
-                      final prefs = await SharedPreferences.getInstance();
-                      await prefs.setBool(_tapZonesPrefsKey, v);
-                    },
-                  ),
-                if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
-                  SwitchListTile(
-                    title: const Text('Botões de volume viram páginas',
-                        style: TextStyle(color: Colors.white)),
-                    value: _volumeKeysEnabled,
-                    onChanged: (v) async {
-                      setState(() => _volumeKeysEnabled = v);
-                      setSheetState(() {});
-                      _applyPlatformReaderFlags();
-                      final prefs = await SharedPreferences.getInstance();
-                      await prefs.setBool(_volumeKeysPrefsKey, v);
-                    },
-                  ),
-                if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
-                  SwitchListTile(
-                    title: const Text('Manter tela ligada',
-                        style: TextStyle(color: Colors.white)),
-                    subtitle: const Text('Pode apagar após 5 min sem toque',
-                        style: TextStyle(color: Colors.white54)),
-                    value: _keepScreenOn,
-                    onChanged: (v) async {
-                      setState(() => _keepScreenOn = v);
-                      setSheetState(() {});
-                      _applyPlatformReaderFlags();
-                      final prefs = await SharedPreferences.getInstance();
-                      await prefs.setBool(_keepScreenOnPrefsKey, v);
-                    },
-                  ),
-                if (!isPdf && mode == ReaderMode.single)
-                  SwitchListTile(
-                    title: const Text('Dividir página dupla automaticamente',
-                        style: TextStyle(color: Colors.white)),
-                    value: _splitDoublePages,
-                    onChanged: (v) async {
-                      setState(() => _splitDoublePages = v);
-                      setSheetState(() {});
-                      final prefs = await SharedPreferences.getInstance();
-                      await prefs.setBool(_splitDoublePrefsKey, v);
-                    },
-                  ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Row(
-                    children: [
-                      const Text('Filtro noturno',
-                          style: TextStyle(color: Colors.white)),
-                      Expanded(
-                        child: Slider(
-                          value: _dimmerOpacity,
-                          min: 0.0,
-                          max: 0.75,
-                          onChanged: (v) {
-                            setState(() => _dimmerOpacity = v);
-                            setSheetState(() {});
-                          },
-                          onChangeEnd: (v) async {
-                            final prefs = await SharedPreferences.getInstance();
-                            await prefs.setDouble(_dimmerPrefsKey, v);
-                          },
-                        ),
-                      ),
-                      Text(
-                        '${(_dimmerOpacity * 100).round()}%',
-                        style: const TextStyle(color: Colors.white70),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () {
-                          Navigator.pop(ctx);
-                          _sharePageToChat();
-                        },
-                        icon: const Icon(Icons.share_rounded, size: 18),
-                        label: const Text('Compartilhar pág.'),
-                      ),
-                    ),
-                    if (_bookmarks.isNotEmpty) ...[
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () {
-                            Navigator.pop(ctx);
-                            _showBookmarksSheet(mode);
-                          },
-                          icon: const Icon(Icons.bookmarks_outlined, size: 18),
-                          label: Text('Marcadores (${_bookmarks.length})'),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
+  Future<void> _saveFlag(String key, bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(key, value);
+  }
+
+  void _showSettingsSheet() {
+    showReaderSheet(
+      context,
+      (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheetState) {
+          // Cada ajuste vale na hora, na folha e na página atrás dela.
+          void apply(VoidCallback change) {
+            setState(change);
+            setSheetState(() {});
+          }
+
+          return ReaderSettingsSheet(
+            sagaTitle: _sagaTitle,
+            isPdf: _comic is PdfComic,
+            mode: _effectiveMode(context),
+            onMode: (mode) {
+              _setMode(mode);
+              setSheetState(() {});
+            },
+            direction: _direction,
+            onDirection: (direction) {
+              _setDirection(direction);
+              setSheetState(() {});
+            },
+            dimmer: _dimmerOpacity,
+            onDimmer: (v) => apply(() => _dimmerOpacity = v),
+            onDimmerEnd: (v) async {
+              final prefs = await SharedPreferences.getInstance();
+              await prefs.setDouble(_dimmerPrefsKey, v);
+            },
+            tapZones: _tapZonesEnabled,
+            onTapZones: (v) {
+              apply(() => _tapZonesEnabled = v);
+              _saveFlag(_tapZonesPrefsKey, v);
+            },
+            volumeKeys: _volumeKeysEnabled,
+            onVolumeKeys: (v) {
+              apply(() => _volumeKeysEnabled = v);
+              _applyPlatformReaderFlags();
+              _saveFlag(_volumeKeysPrefsKey, v);
+            },
+            keepScreenOn: _keepScreenOn,
+            onKeepScreenOn: (v) {
+              apply(() => _keepScreenOn = v);
+              _applyPlatformReaderFlags();
+              _saveFlag(_keepScreenOnPrefsKey, v);
+            },
+            splitDouble: _splitDoublePages,
+            onSplitDouble: (v) {
+              apply(() => _splitDoublePages = v);
+              _saveFlag(_splitDoublePrefsKey, v);
+            },
+            onUseEverywhere: () {
+              Navigator.pop(sheetContext);
+              _useSettingsEverywhere();
+            },
+            onShare: () {
+              Navigator.pop(sheetContext);
+              _sharePageToChat();
+            },
+          );
+        },
       ),
     );
   }
@@ -1886,311 +1826,13 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 }
 
-class _ChapterEndCommentsPreview extends StatefulWidget {
-  const _ChapterEndCommentsPreview({required this.capituloId});
-
-  final String capituloId;
-
-  @override
-  State<_ChapterEndCommentsPreview> createState() =>
-      _ChapterEndCommentsPreviewState();
-}
-
-class _ChapterEndCommentsPreviewState
-    extends State<_ChapterEndCommentsPreview> {
-  final _client = Supabase.instance.client;
-  final _ctrl = TextEditingController();
-  late Future<List<Map<String, dynamic>>> _future;
-  bool _sending = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _future = _loadTopComments();
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  Future<List<Map<String, dynamic>>> _loadTopComments() async {
-    try {
-      final rows = await _client
-          .from('comentarios')
-          .select('id, texto, contem_spoiler, perfis!comentarios_usuario_id_fkey(nome)')
-          .eq('capitulo_id', widget.capituloId)
-          .isFilter('parent_id', null)
-          .order('criado_em', ascending: false)
-          .limit(2);
-      return (rows as List<dynamic>)
-          .map((e) => Map<String, dynamic>.from(e as Map))
-          .toList();
-    } catch (_) {
-      return const [];
-    }
-  }
-
-  Future<void> _sendQuickComment() async {
-    final text = _ctrl.text.trim();
-    final uid = _client.auth.currentUser?.id;
-    if (text.isEmpty || uid == null || _sending) return;
-    setState(() => _sending = true);
-    try {
-      await _client.from('comentarios').insert({
-        'usuario_id': uid,
-        'capitulo_id': widget.capituloId,
-        'texto': text,
-        'contem_spoiler': false,
-      });
-      _ctrl.clear();
-      if (mounted) setState(() => _future = _loadTopComments());
-    } finally {
-      if (mounted) setState(() => _sending = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        FutureBuilder<List<Map<String, dynamic>>>(
-          future: _future,
-          builder: (_, snap) {
-            final items = snap.data ?? const [];
-            if (items.isEmpty) return const SizedBox.shrink();
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Comentários recentes',
-                  style: TextStyle(color: Colors.white70, fontSize: 12),
-                ),
-                const SizedBox(height: 6),
-                ...items.map((c) {
-                  final autor =
-                      ((c['perfis'] as Map?)?['nome'] as String?) ?? 'Membro';
-                  final isSpoiler = c['contem_spoiler'] == true;
-                  return Container(
-                    width: double.infinity,
-                    margin: const EdgeInsets.only(bottom: 6),
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.06),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      isSpoiler
-                          ? '$autor: [Spoiler oculto]'
-                          : '$autor: ${c['texto']}',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style:
-                          const TextStyle(color: Colors.white, fontSize: 12),
-                    ),
-                  );
-                }),
-              ],
-            );
-          },
-        ),
-        const SizedBox(height: 6),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _ctrl,
-                style: const TextStyle(color: Colors.white, fontSize: 13),
-                decoration: InputDecoration(
-                  hintText: 'Comentar este capítulo...',
-                  hintStyle: const TextStyle(color: Colors.white54),
-                  isDense: true,
-                  filled: true,
-                  fillColor: Colors.white.withValues(alpha: 0.08),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                    borderSide: BorderSide.none,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            IconButton.filled(
-              onPressed: _sending ? null : _sendQuickComment,
-              icon: const Icon(Icons.send_rounded, size: 18),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-}
-
-class _LazyCbzImage extends StatefulWidget {
-  const _LazyCbzImage({
-    required this.book,
-    required this.index,
-    required this.fit,
-    this.placeholderHeight,
-    this.cacheWidth,
-    this.fullResolution = false,
-    this.splitHalf,
-    this.onDimensions,
-    this.onReady,
-  });
-
-  final ComicBook book;
-  final int index;
-  final BoxFit fit;
-  final double? placeholderHeight;
-  final int? cacheWidth;
-
-  /// Com zoom, decodifica a imagem inteira em vez de ajustá-la à tela.
-  final bool fullResolution;
-  final int? splitHalf;
-  final void Function(int width, int height)? onDimensions;
-
-  /// Chamado quando a imagem já ocupa sua altura final na tela.
-  final VoidCallback? onReady;
-
-  @override
-  State<_LazyCbzImage> createState() => _LazyCbzImageState();
-}
-
-class _LazyCbzImageState extends State<_LazyCbzImage> {
-  late Future<Uint8List> _future;
-  bool _reportedDims = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _future = widget.book.getPage(widget.index);
-  }
-
-  @override
-  void didUpdateWidget(covariant _LazyCbzImage oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.index != widget.index || oldWidget.book != widget.book) {
-      _reportedDims = false;
-      _future = widget.book.getPage(widget.index);
-    }
-  }
-
-  void _checkDimensions(Uint8List bytes) {
-    final cb = widget.onDimensions;
-    if (cb == null || _reportedDims) return;
-    _reportedDims = true;
-    ui.decodeImageFromList(bytes, (img) {
-      cb(img.width, img.height);
-      img.dispose();
-    });
-  }
-
-  /// Decodificar no tamanho da tela poupa memória e trabalho da GPU.
-  ImageProvider _provider(Uint8List bytes) {
-    final memory = MemoryImage(bytes);
-    final width = widget.cacheWidth;
-    if (width != null) return ResizeImage(memory, width: width);
-    if (kIsWeb || widget.fullResolution) return memory;
-
-    final media = MediaQuery.of(context);
-    final ratio = media.devicePixelRatio < 1 ? 1.0 : media.devicePixelRatio;
-    final screenWidth = (media.size.width * ratio).ceil();
-    if (widget.fit == BoxFit.fitWidth) {
-      return ResizeImage(memory, width: screenWidth);
-    }
-    return ResizeImage(
-      memory,
-      // Cada metade de uma página dividida ocupa a largura toda.
-      width: widget.splitHalf == null ? screenWidth : screenWidth * 2,
-      height: (media.size.height * ratio).ceil(),
-      policy: ResizeImagePolicy.fit,
-    );
-  }
-
-  Widget _buildImage(Uint8List bytes) {
-    _checkDimensions(bytes);
-    final img = Image(
-      image: _provider(bytes),
-      fit: widget.fit,
-      gaplessPlayback: true,
-      frameBuilder: widget.placeholderHeight == null
-          ? null
-          : (context, child, frame, wasSynchronouslyLoaded) {
-              if (frame == null && !wasSynchronouslyLoaded) {
-                return SizedBox(height: widget.placeholderHeight);
-              }
-              widget.onReady?.call();
-              return child;
-            },
-    );
-    final half = widget.splitHalf;
-    if (half == null) return img;
-    return FittedBox(
-      fit: BoxFit.contain,
-      child: ClipRect(
-        child: Align(
-          alignment: half == 0 ? Alignment.centerLeft : Alignment.centerRight,
-          widthFactor: 0.5,
-          child: img,
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final syncBytes = widget.book.getCachedPage(widget.index);
-    if (syncBytes != null) {
-      widget.book.prewarmAround(widget.index);
-      return _buildImage(syncBytes);
-    }
-
-    return FutureBuilder<Uint8List>(
-      future: _future,
-      builder: (context, snapshot) {
-        final bytes = snapshot.data;
-        if (snapshot.hasError &&
-            snapshot.connectionState == ConnectionState.done) {
-          return SizedBox(
-            height: widget.placeholderHeight,
-            child: Center(
-              child: TextButton.icon(
-                onPressed: () => setState(() {
-                  _future = widget.book.getPage(widget.index);
-                }),
-                icon: const Icon(Icons.refresh_rounded),
-                label: const Text('Página não carregou. Tentar de novo'),
-              ),
-            ),
-          );
-        }
-        if (bytes == null) {
-          return SizedBox(
-            height: widget.placeholderHeight,
-            child: const Center(
-              child: SizedBox(
-                width: 24,
-                height: 24,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-            ),
-          );
-        }
-        return _buildImage(bytes);
-      },
-    );
-  }
-}
-
 /// Container com pinch-to-zoom e duplo toque que amplia exatamente no ponto tocado.
 class _FocalZoomContainer extends StatefulWidget {
   const _FocalZoomContainer({
     required this.child,
     required this.active,
     required this.onTapPosition,
+    required this.onSwipe,
     required this.onZoomChanged,
   });
 
@@ -2199,6 +1841,9 @@ class _FocalZoomContainer extends StatefulWidget {
   /// Falso para as páginas vizinhas, que voltam ao tamanho normal.
   final bool active;
   final void Function(double dx, double width) onTapPosition;
+
+  /// Arraste horizontal rápido demais para a lista de páginas reconhecer.
+  final ValueChanged<double> onSwipe;
   final ValueChanged<bool> onZoomChanged;
 
   @override
@@ -2214,6 +1859,8 @@ class _FocalZoomContainerState extends State<_FocalZoomContainer>
   Matrix4 _endMatrix = Matrix4.identity();
   TapDownDetails? _doubleTapDetails;
   bool _zoomed = false;
+  Offset? _swipeStart;
+  Offset _swipe = Offset.zero;
 
   @override
   void initState() {
@@ -2320,13 +1967,33 @@ class _FocalZoomContainerState extends State<_FocalZoomContainer>
         scaleFactor:
             _zoomed ? kDefaultMouseScrollToScaleFactor : double.infinity,
         interactionEndFrictionCoefficient: 0.000005,
-        onInteractionStart: (_) {
+        onInteractionStart: (details) {
+          _swipeStart = _zoomed ? null : details.focalPoint;
+          _swipe = Offset.zero;
           // Tocar antes de a animação acabar conclui o zoom pedido, e o arraste
           // já move a imagem no tamanho final.
           if (_animController.isAnimating) _animController.value = 1;
         },
-        onInteractionUpdate: (_) => _syncZoomed(),
-        onInteractionEnd: (_) => _syncZoomed(),
+        onInteractionUpdate: (details) {
+          _syncZoomed();
+          final start = _swipeStart;
+          if (_zoomed || details.pointerCount > 1) {
+            _swipeStart = null;
+          } else if (start != null) {
+            _swipe = details.focalPoint - start;
+          }
+        },
+        onInteractionEnd: (_) {
+          _syncZoomed();
+          // Num arraste muito rápido, o zoom ganha a disputa pelo gesto antes
+          // da lista de páginas. Sem zoom, ele ainda vira a página.
+          final swipe = _swipe;
+          final valid = _swipeStart != null && !_zoomed;
+          _swipeStart = null;
+          if (valid && swipe.dx.abs() > 40 && swipe.dx.abs() > swipe.dy.abs()) {
+            widget.onSwipe(swipe.dx);
+          }
+        },
         child: SizedBox.expand(child: widget.child),
       ),
     );
