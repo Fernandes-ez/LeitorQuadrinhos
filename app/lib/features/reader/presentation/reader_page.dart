@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart';
 
+import '../../../shared/services/network_info.dart';
 import '../data/comic_reader_service.dart';
 import 'chapter_comments_sheet.dart';
 import 'pdf_viewer_builder_stub.dart'
@@ -39,6 +40,8 @@ class _ReaderPageState extends State<ReaderPage> {
   final _service = ComicReaderService();
   final _pdfController = PdfViewerController();
   final _webtoonController = ScrollController();
+  final _webtoonTransform = TransformationController();
+  bool _webtoonZoomed = false;
   PageController? _pageController;
   PageController? _doublePageController;
 
@@ -71,6 +74,16 @@ class _ReaderPageState extends State<ReaderPage> {
   bool _showControls = true;
   bool _isZoomed = false;
   bool _promptedCompletion = false;
+  bool _prefetchedNext = false;
+
+  /// Sem toque por este tempo, a tela volta a poder apagar sozinha.
+  static const _screenIdleLimit = Duration(minutes: 5);
+
+  /// Leitor em uso: ao ir direto para o próximo capítulo, o anterior é
+  /// descartado depois e não pode desligar a tela e os botões do novo.
+  static _ReaderPageState? _active;
+  Timer? _screenIdleTimer;
+  bool _screenHeld = false;
   bool _isProgrammaticWebtoonJump = false;
   ReaderMode? _modeOverride = _cachedPreferredMode;
   bool _isRtl = _cachedPreferredRtl;
@@ -90,6 +103,7 @@ class _ReaderPageState extends State<ReaderPage> {
   @override
   void initState() {
     super.initState();
+    _active = this;
     _resolvedNextCapitulo = widget.nextCapitulo;
     _webtoonController.addListener(_onWebtoonScroll);
     _loadPreferredMode();
@@ -134,15 +148,18 @@ class _ReaderPageState extends State<ReaderPage> {
 
   void _applyPlatformReaderFlags() {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
-    _readerChannel
-        .invokeMethod('setKeepScreenOn', {'enabled': _keepScreenOn})
-        .catchError((_) {});
+    if (_keepScreenOn) {
+      _holdScreen();
+    } else {
+      _releaseScreen();
+    }
     _readerChannel
         .invokeMethod('setVolumeKeysEnabled', {'enabled': _volumeKeysEnabled})
         .catchError((_) {});
     if (_volumeKeysEnabled && _volumeSub == null) {
       _volumeSub = _volumeChannel.receiveBroadcastStream().listen((event) {
         if (!mounted || _comic == null) return;
+        _holdScreen();
         final mode = _effectiveMode(context);
         if (event == 'next') {
           _stepPage(1, mode);
@@ -151,6 +168,32 @@ class _ReaderPageState extends State<ReaderPage> {
         }
       });
     }
+  }
+
+  /// Mantém a tela ligada e reinicia a contagem de inatividade.
+  void _holdScreen() {
+    if (kIsWeb ||
+        defaultTargetPlatform != TargetPlatform.android ||
+        !_keepScreenOn) {
+      return;
+    }
+    if (!_screenHeld) {
+      _screenHeld = true;
+      _readerChannel
+          .invokeMethod('setKeepScreenOn', {'enabled': true})
+          .catchError((_) {});
+    }
+    _screenIdleTimer?.cancel();
+    _screenIdleTimer = Timer(_screenIdleLimit, _releaseScreen);
+  }
+
+  void _releaseScreen() {
+    _screenIdleTimer?.cancel();
+    if (!_screenHeld) return;
+    _screenHeld = false;
+    _readerChannel
+        .invokeMethod('setKeepScreenOn', {'enabled': false})
+        .catchError((_) {});
   }
 
   Future<void> _savePreferredMode(ReaderMode mode) async {
@@ -178,11 +221,14 @@ class _ReaderPageState extends State<ReaderPage> {
   @override
   void dispose() {
     _volumeSub?.cancel();
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    _screenIdleTimer?.cancel();
+    final isActive = identical(_active, this);
+    if (isActive) _active = null;
+    if (isActive &&
+        !kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.android) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-      _readerChannel
-          .invokeMethod('setKeepScreenOn', {'enabled': false})
-          .catchError((_) {});
+      _releaseScreen();
       _readerChannel
           .invokeMethod('setVolumeKeysEnabled', {'enabled': false})
           .catchError((_) {});
@@ -192,6 +238,8 @@ class _ReaderPageState extends State<ReaderPage> {
     _pageController?.dispose();
     _doublePageController?.dispose();
     _webtoonController.dispose();
+    _webtoonTransform.dispose();
+    if (_comic case CbzComic(:final book)) book.close();
     super.dispose();
   }
 
@@ -220,6 +268,8 @@ class _ReaderPageState extends State<ReaderPage> {
       setState(() => _currentPage = estimated);
       if (atBottom) {
         _persistProgress();
+      } else {
+        _recordProgress();
       }
     } else if (atBottom && !_promptedCompletion) {
       _persistProgress();
@@ -239,7 +289,11 @@ class _ReaderPageState extends State<ReaderPage> {
       );
       final savedPage = await savedPageFuture;
       final bookmarks = await _service.loadBookmarks(_capituloId);
-      if (!mounted) return;
+      if (!mounted) {
+        if (comic case CbzComic(:final book)) book.close();
+        return;
+      }
+      unawaited(_service.rememberOffline(widget.capitulo));
 
       switch (comic) {
         case CbzComic(:final book):
@@ -285,27 +339,47 @@ class _ReaderPageState extends State<ReaderPage> {
               next = Map<String, dynamic>.from(row);
               setState(() => _resolvedNextCapitulo = next);
             }
-          } catch (_) {}
+          } catch (_) {
+            next = await _service.nextDownloaded(widget.capitulo);
+            if (next != null && mounted) {
+              setState(() => _resolvedNextCapitulo = next);
+            }
+          }
         }
       }
-      if (next != null) {
-        _service.prefetchChapter(
-          capituloId: next['id'] as String,
-          driveFileId: (next['drive_file_id'] as String?) ?? '',
-        );
-      }
+      _maybePrefetchNext();
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     }
   }
 
-  void _persistProgress() {
+  /// Baixa o próximo capítulo só perto do fim e fora de dados móveis.
+  Future<void> _maybePrefetchNext() async {
+    final next = _resolvedNextCapitulo;
+    if (_prefetchedNext || next == null || _totalPages <= 0) return;
+    if (_currentPage < _totalPages * 0.7) return;
+    _prefetchedNext = true;
+    if (await isUnmeteredNetwork()) {
+      await _service.prefetchChapter(next);
+    } else {
+      // Tenta de novo nas próximas páginas, caso entre em um Wi-Fi.
+      _prefetchedNext = false;
+    }
+  }
+
+  void _recordProgress() {
     if (_totalPages <= 0) return;
     _service.saveProgress(
       capituloId: _capituloId,
       paginaAtual: _currentPage,
       totalPaginas: _totalPages,
     );
+    if (mounted) _maybePrefetchNext();
+  }
+
+  void _persistProgress() {
+    if (_totalPages <= 0) return;
+    _recordProgress();
     if (_totalPages > 1 &&
         _currentPage >= _totalPages &&
         !_promptedCompletion &&
@@ -561,7 +635,9 @@ class _ReaderPageState extends State<ReaderPage> {
 
     return Scaffold(
       backgroundColor: Colors.black,
-      body: Stack(
+      body: Listener(
+        onPointerDown: (_) => _holdScreen(),
+        child: Stack(
         children: [
           if (_error != null)
             Center(
@@ -725,6 +801,7 @@ class _ReaderPageState extends State<ReaderPage> {
               ),
             ),
         ],
+        ),
       ),
     );
   }
@@ -868,6 +945,14 @@ class _ReaderPageState extends State<ReaderPage> {
         child: InteractiveViewer(
           minScale: 1.0,
           maxScale: 3.0,
+          onInteractionEnd: (_) {
+            final zoomed =
+                _webtoonTransform.value.getMaxScaleOnAxis() > 1.05;
+            if (zoomed != _webtoonZoomed) {
+              setState(() => _webtoonZoomed = zoomed);
+            }
+          },
+          transformationController: _webtoonTransform,
           child: ListView.builder(
             key: PageStorageKey('webtoon_$_capituloId'),
             controller: _webtoonController,
@@ -883,6 +968,7 @@ class _ReaderPageState extends State<ReaderPage> {
                 index: index,
                 fit: BoxFit.fitWidth,
                 placeholderHeight: 520,
+                fullResolution: _webtoonZoomed,
               );
             },
           ),
@@ -917,6 +1003,7 @@ class _ReaderPageState extends State<ReaderPage> {
               book: book,
               index: leftIdx,
               fit: BoxFit.contain,
+              fullResolution: _isZoomed,
             ),
           );
           final secondPage = rightIdx < book.pageCount
@@ -925,6 +1012,7 @@ class _ReaderPageState extends State<ReaderPage> {
                     book: book,
                     index: rightIdx,
                     fit: BoxFit.contain,
+                    fullResolution: _isZoomed,
                   ),
                 )
               : const Spacer();
@@ -989,6 +1077,7 @@ class _ReaderPageState extends State<ReaderPage> {
               index: v.pageIdx,
               fit: BoxFit.contain,
               splitHalf: v.half,
+              fullResolution: _isZoomed && v.pageIdx == _currentPage - 1,
               onDimensions: _splitDoublePages
                   ? (w, h) {
                       final isLand = w > h * 1.15;
@@ -1243,6 +1332,8 @@ class _ReaderPageState extends State<ReaderPage> {
                   SwitchListTile(
                     title: const Text('Manter tela ligada',
                         style: TextStyle(color: Colors.white)),
+                    subtitle: const Text('Pode apagar após 5 min sem toque',
+                        style: TextStyle(color: Colors.white54)),
                     value: _keepScreenOn,
                     onChanged: (v) async {
                       setState(() => _keepScreenOn = v);
@@ -1596,6 +1687,7 @@ class _LazyCbzImage extends StatefulWidget {
     required this.fit,
     this.placeholderHeight,
     this.cacheWidth,
+    this.fullResolution = false,
     this.splitHalf,
     this.onDimensions,
   });
@@ -1605,6 +1697,9 @@ class _LazyCbzImage extends StatefulWidget {
   final BoxFit fit;
   final double? placeholderHeight;
   final int? cacheWidth;
+
+  /// Com zoom, decodifica a imagem inteira em vez de ajustá-la à tela.
+  final bool fullResolution;
   final int? splitHalf;
   final void Function(int width, int height)? onDimensions;
 
@@ -1641,12 +1736,33 @@ class _LazyCbzImageState extends State<_LazyCbzImage> {
     });
   }
 
+  /// Decodificar no tamanho da tela poupa memória e trabalho da GPU.
+  ImageProvider _provider(Uint8List bytes) {
+    final memory = MemoryImage(bytes);
+    final width = widget.cacheWidth;
+    if (width != null) return ResizeImage(memory, width: width);
+    if (kIsWeb || widget.fullResolution) return memory;
+
+    final media = MediaQuery.of(context);
+    final ratio = media.devicePixelRatio < 1 ? 1.0 : media.devicePixelRatio;
+    final screenWidth = (media.size.width * ratio).ceil();
+    if (widget.fit == BoxFit.fitWidth) {
+      return ResizeImage(memory, width: screenWidth);
+    }
+    return ResizeImage(
+      memory,
+      // Cada metade de uma página dividida ocupa a largura toda.
+      width: widget.splitHalf == null ? screenWidth : screenWidth * 2,
+      height: (media.size.height * ratio).ceil(),
+      policy: ResizeImagePolicy.fit,
+    );
+  }
+
   Widget _buildImage(Uint8List bytes) {
     _checkDimensions(bytes);
-    final img = Image.memory(
-      bytes,
+    final img = Image(
+      image: _provider(bytes),
       fit: widget.fit,
-      cacheWidth: widget.cacheWidth,
       gaplessPlayback: true,
     );
     final half = widget.splitHalf;

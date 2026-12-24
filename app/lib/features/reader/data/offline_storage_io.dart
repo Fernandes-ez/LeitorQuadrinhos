@@ -1,7 +1,12 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:archive/archive_io.dart';
+import 'package:dio/dio.dart';
 import 'package:path_provider/path_provider.dart';
+
+import 'resumable_download_io.dart';
 
 class OfflineComicEntry {
   const OfflineComicEntry({required this.capituloId, required this.sizeBytes});
@@ -23,17 +28,68 @@ Future<File> _getFile(String capituloId) async {
   return File('${comicsDir.path}/$capituloId.cbz');
 }
 
-Future<Uint8List?> readOfflineComic(String capituloId) async {
-  final file = await _getFile(capituloId);
-  if (await file.exists()) {
-    return file.readAsBytes();
-  }
-  return null;
+/// Baixa o capítulo direto para o armazenamento, retomando se foi interrompido.
+Future<void> downloadOfflineComic({
+  required String capituloId,
+  required Dio dio,
+  required String url,
+  required Future<Map<String, String>> Function() headers,
+  void Function(int received, int? total)? onProgress,
+}) async {
+  await downloadToFile(
+    dio: dio,
+    url: url,
+    headers: headers,
+    dest: await _getFile(capituloId),
+    onProgress: onProgress,
+  );
 }
 
-Future<void> saveOfflineComic(String capituloId, Uint8List bytes) async {
-  final file = await _getFile(capituloId);
-  await file.writeAsBytes(bytes, flush: true);
+/// Primeiros bytes do arquivo, para identificar o formato sem carregá-lo.
+Future<Uint8List> readOfflineComicHeader(String path) async {
+  final file = await File(path).open();
+  try {
+    return await file.read(4);
+  } finally {
+    await file.close();
+  }
+}
+
+/// Abre o ZIP lendo só o índice; cada página é lida do disco quando pedida.
+({List<ArchiveFile> files, void Function() close}) openOfflineZip(String path) {
+  final input = InputFileStream(path);
+  try {
+    final archive = ZipDecoder().decodeStream(input);
+    return (files: archive.files, close: input.closeSync);
+  } catch (_) {
+    input.closeSync();
+    rethrow;
+  }
+}
+
+Future<File> _getInfoFile(String capituloId) async {
+  final comicsDir = await _getComicsDir();
+  return File('${comicsDir.path}/$capituloId.json');
+}
+
+/// Guarda os dados do capítulo (título, número, saga) para uso sem internet.
+Future<void> saveOfflineInfo(
+  String capituloId,
+  Map<String, dynamic> info,
+) async {
+  final file = await _getInfoFile(capituloId);
+  await file.writeAsString(jsonEncode(info));
+}
+
+Future<Map<String, dynamic>?> readOfflineInfo(String capituloId) async {
+  try {
+    final file = await _getInfoFile(capituloId);
+    return Map<String, dynamic>.from(
+      jsonDecode(await file.readAsString()) as Map,
+    );
+  } catch (_) {
+    return null;
+  }
 }
 
 Future<bool> hasOfflineComic(String capituloId) async {
@@ -67,8 +123,14 @@ Future<List<OfflineComicEntry>> listOfflineComics() async {
 
 Future<void> deleteOfflineComic(String capituloId) async {
   final file = await _getFile(capituloId);
-  if (await file.exists()) {
-    await file.delete();
+  final info = await _getInfoFile(capituloId);
+  for (final f in [
+    file,
+    File('${file.path}.part'),
+    File('${file.path}.part.json'),
+    info,
+  ]) {
+    if (await f.exists()) await f.delete();
   }
 }
 

@@ -1,5 +1,9 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class PerfilUsuario {
@@ -38,6 +42,42 @@ class PerfilUsuario {
   }
 }
 
+/// Registro local da última liberação de acesso feita pelo servidor.
+class OfflineAccess {
+  const OfflineAccess._();
+
+  /// Depois deste prazo sem validar, é preciso conectar de novo.
+  static const maxAge = Duration(days: 30);
+
+  static String _key(String userId) => 'offline_access_$userId';
+
+  static Future<void> grant(String userId, {DateTime? now}) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _key(userId),
+      jsonEncode({'em': (now ?? DateTime.now()).toUtc().toIso8601String()}),
+    );
+  }
+
+  static Future<void> revoke(String userId) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_key(userId));
+  }
+
+  static Future<bool> isAllowed(String userId, {DateTime? now}) async {
+    final prefs = await SharedPreferences.getInstance();
+    try {
+      final data = jsonDecode(prefs.getString(_key(userId))!) as Map;
+      final age = (now ?? DateTime.now())
+          .toUtc()
+          .difference(DateTime.parse(data['em'] as String));
+      return age < maxAge;
+    } catch (_) {
+      return false;
+    }
+  }
+}
+
 sealed class DeviceCheckResult {
   const DeviceCheckResult();
 }
@@ -46,6 +86,11 @@ class DeviceAuthorized extends DeviceCheckResult {
   const DeviceAuthorized(this.perfil, this.deviceId);
   final PerfilUsuario perfil;
   final String deviceId;
+}
+
+/// Sem internet, em um aparelho liberado há pouco: só a leitura offline abre.
+class DeviceOffline extends DeviceCheckResult {
+  const DeviceOffline();
 }
 
 class DeviceBlocked extends DeviceCheckResult {
@@ -98,6 +143,38 @@ class DeviceService {
     }
   }
 
+  /// Valida o acesso e, sem conexão, recorre à última liberação do servidor.
+  Future<DeviceCheckResult> checkAccess() async {
+    final userId = _client.auth.currentUser?.id;
+    try {
+      final result = await validateAndRegisterCurrentDevice()
+          .timeout(const Duration(seconds: 15));
+      if (userId != null) {
+        if (result is DeviceAuthorized) {
+          await OfflineAccess.grant(userId);
+        } else {
+          await OfflineAccess.revoke(userId);
+        }
+      }
+      return result;
+    } catch (e) {
+      if (!kIsWeb &&
+          userId != null &&
+          isConnectionError(e) &&
+          await OfflineAccess.isAllowed(userId)) {
+        return const DeviceOffline();
+      }
+      rethrow;
+    }
+  }
+
+  /// Falha de rede, e não uma resposta de recusa do servidor.
+  @visibleForTesting
+  static bool isConnectionError(Object e) =>
+      e is! PostgrestException &&
+      (e is! AuthException || e is AuthRetryableFetchException) &&
+      e is! Error;
+
   Future<DeviceCheckResult> validateAndRegisterCurrentDevice() async {
     final user = _client.auth.currentUser;
     if (user == null) {
@@ -111,7 +188,8 @@ class DeviceService {
         .from('perfis')
         .select()
         .eq('id', user.id)
-        .maybeSingle();
+        .maybeSingle()
+        .retry(count: 1);
 
     if (row == null) {
       return const DeviceBlocked(

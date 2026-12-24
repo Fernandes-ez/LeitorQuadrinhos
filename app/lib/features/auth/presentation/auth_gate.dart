@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/config/app_config.dart';
 import '../../home/presentation/home_page.dart';
+import '../../reader/presentation/downloads_page.dart';
 import '../data/device_service.dart';
 import 'login_page.dart';
 
@@ -58,12 +59,12 @@ class _DeviceValidationViewState extends State<_DeviceValidationView> {
   @override
   void initState() {
     super.initState();
-    _checkFuture = DeviceService().validateAndRegisterCurrentDevice();
+    _checkFuture = DeviceService().checkAccess();
   }
 
   void _retry() {
     setState(() {
-      _checkFuture = DeviceService().validateAndRegisterCurrentDevice();
+      _checkFuture = DeviceService().checkAccess();
     });
   }
 
@@ -93,6 +94,8 @@ class _DeviceValidationViewState extends State<_DeviceValidationView> {
               perfil: perfil,
               onAccentColorChanged: widget.onAccentColorChanged,
             );
+          case DeviceOffline():
+            return DownloadsPage(onReconnect: _retry);
           case DeviceBlocked(:final title, :final message):
             return _BlockedScreen(
               title: title,

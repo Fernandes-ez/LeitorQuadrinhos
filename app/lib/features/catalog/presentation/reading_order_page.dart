@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../shared/widgets/smart_cover.dart';
+import '../../reader/data/comic_reader_service.dart';
 import '../../reader/presentation/reader_page.dart';
 
 /// Exibe uma Ordem de Leitura / Crossover ordenada por capítulos,
@@ -45,6 +46,7 @@ class _ReadingOrderPageState extends State<ReadingOrderPage> {
         .toList();
 
     if (userId != null && capIds.isNotEmpty) {
+      await ComicReaderService.syncProgress();
       final hist = await _client
           .from('historico_leitura')
           .select('capitulo_id, concluido')

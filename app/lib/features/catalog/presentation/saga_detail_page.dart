@@ -287,7 +287,7 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
 
     setState(() => _downloadProgress[id] = 0.0);
     try {
-      await _readerService.downloadAndCacheBytes(
+      await _readerService.downloadChapter(
         capituloId: id,
         driveFileId: fileId,
         expectedBytes: (cap['tamanho_bytes'] as num?)?.toInt(),
@@ -295,6 +295,10 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
           if (mounted) setState(() => _downloadProgress[id] = p);
         },
       );
+      await _readerService.rememberOffline({
+        ...cap,
+        'sagas': {'titulo': _saga['titulo']},
+      });
       if (mounted) setState(() => _downloadedIds.add(id));
     } catch (e) {
       if (mounted) {
@@ -418,6 +422,7 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
   Future<void> _loadHistorico(List<String> capituloIds) async {
     final userId = _client.auth.currentUser?.id;
     if (userId == null || capituloIds.isEmpty) return;
+    await ComicReaderService.syncProgress();
     final rows = await _client
         .from('historico_leitura')
         .select()

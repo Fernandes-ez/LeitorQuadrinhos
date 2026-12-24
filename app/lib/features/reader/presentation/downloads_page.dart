@@ -7,7 +7,10 @@ import 'reader_page.dart';
 
 /// Gerencia capítulos baixados offline e exibe o espaço total ocupado.
 class DownloadsPage extends StatefulWidget {
-  const DownloadsPage({super.key});
+  const DownloadsPage({super.key, this.onReconnect});
+
+  /// Presente quando o app abriu sem internet e esta é a tela inicial.
+  final VoidCallback? onReconnect;
 
   @override
   State<DownloadsPage> createState() => _DownloadsPageState();
@@ -31,15 +34,35 @@ class _DownloadsPageState extends State<DownloadsPage> {
     if (entries.isEmpty) return const [];
 
     final ids = entries.map((e) => e.capituloId).toList();
-    final rows = await _client
-        .from('capitulos')
-        .select('*, sagas(titulo)')
-        .inFilter('id', ids);
-
     final capMap = <String, Map<String, dynamic>>{};
-    for (final r in rows as List<dynamic>) {
-      final m = Map<String, dynamic>.from(r as Map);
-      capMap[m['id'] as String] = m;
+    for (final id in ids) {
+      final info = await _service.offlineInfo(id);
+      if (info != null) capMap[id] = info;
+    }
+
+    if (widget.onReconnect == null) {
+      try {
+        final rows = await _client
+            .from('capitulos')
+            .select('*, sagas(titulo)')
+            .inFilter('id', ids)
+            .retry(enabled: false)
+            .timeout(const Duration(seconds: 8));
+        for (final r in rows as List<dynamic>) {
+          final m = Map<String, dynamic>.from(r as Map);
+          capMap[m['id'] as String] = m;
+          await _service.rememberOffline(m);
+        }
+      } catch (_) {
+        // Sem internet: segue com os dados guardados no aparelho.
+      }
+    }
+    for (final id in ids) {
+      // Baixado por uma versão antiga, sem dados guardados: ainda dá para ler.
+      capMap.putIfAbsent(
+        id,
+        () => {'id': id, 'titulo': 'Capítulo baixado', 'drive_file_id': ''},
+      );
     }
 
     return entries.map((e) => (entry: e, cap: capMap[e.capituloId])).toList();
@@ -60,6 +83,12 @@ class _DownloadsPageState extends State<DownloadsPage> {
       appBar: AppBar(
         title: const Text('Downloads Offline'),
         actions: [
+          if (widget.onReconnect != null)
+            TextButton.icon(
+              onPressed: widget.onReconnect,
+              icon: const Icon(Icons.refresh_rounded),
+              label: const Text('Reconectar'),
+            ),
           IconButton(
             tooltip: 'Limpar tudo',
             icon: const Icon(Icons.delete_sweep_outlined),
@@ -83,8 +112,13 @@ class _DownloadsPageState extends State<DownloadsPage> {
 
           final items = snapshot.data ?? const [];
           if (items.isEmpty) {
-            return const Center(
-              child: Text('Nenhum capítulo salvo offline no aparelho.'),
+            return Center(
+              child: Text(
+                widget.onReconnect == null
+                    ? 'Nenhum capítulo salvo offline no aparelho.'
+                    : 'Sem internet, e nenhum capítulo salvo no aparelho.',
+                textAlign: TextAlign.center,
+              ),
             );
           }
 
@@ -94,6 +128,15 @@ class _DownloadsPageState extends State<DownloadsPage> {
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
+              if (widget.onReconnect != null)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 12),
+                  child: Text(
+                    'Você está sem internet. Os capítulos baixados continuam '
+                    'disponíveis, e o progresso será enviado quando a conexão '
+                    'voltar.',
+                  ),
+                ),
               Card(
                 child: ListTile(
                   leading: const Icon(Icons.storage_rounded),

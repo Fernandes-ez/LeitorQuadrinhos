@@ -1,5 +1,7 @@
 package com.ezftech.leitor_quadrinhos
 
+import android.content.Context
+import android.net.ConnectivityManager
 import android.view.KeyEvent
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
@@ -34,6 +36,13 @@ class MainActivity : FlutterActivity() {
                     "setVolumeKeysEnabled" -> {
                         volumeKeysEnabled = call.argument<Boolean>("enabled") ?: false
                         result.success(null)
+                    }
+                    "isUnmeteredNetwork" -> {
+                        val manager =
+                            getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                        result.success(
+                            manager.activeNetwork != null && !manager.isActiveNetworkMetered,
+                        )
                     }
                     else -> result.notImplemented()
                 }

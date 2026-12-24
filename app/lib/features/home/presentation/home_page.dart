@@ -17,6 +17,7 @@ import '../../chat/presentation/chat_groups_page.dart';
 import '../../feed/presentation/feed_page.dart';
 import '../../notifications/presentation/notifications_page.dart';
 import '../../profile/presentation/profile_page.dart';
+import '../../reader/data/comic_reader_service.dart';
 import '../../reader/presentation/reader_page.dart';
 
 /// Home do clube com design editorial: abas HQs, Mangás, Favoritos e Perfil.
@@ -189,6 +190,7 @@ class _HomePageState extends State<HomePage> {
     final userId = _client.auth.currentUser?.id;
     if (userId == null) return null;
     try {
+      await ComicReaderService.syncProgress();
       final row = await _client
           .from('historico_leitura')
           .select(
