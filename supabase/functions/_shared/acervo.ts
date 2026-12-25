@@ -14,6 +14,7 @@ export const SHORTCUT_MIME = 'application/vnd.google-apps.shortcut';
 
 const FILES_API = 'https://www.googleapis.com/drive/v3/files';
 const SHORTCUT_LOOKUPS = 10;
+const TENTATIVAS_EXTRAS = 2;
 
 class DriveError extends Error {
   constructor(readonly semAcesso: boolean, message: string) {
@@ -159,19 +160,24 @@ export class Acervo {
     url: string,
     id: string,
   ): Promise<Record<string, unknown>> {
-    const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${this.accessToken}` },
-    });
-    if (res.ok) return await res.json();
+    for (let tentativa = 0; ; tentativa++) {
+      const res = await fetch(url, {
+        headers: { Authorization: `Bearer ${this.accessToken}` },
+      });
+      if (res.ok) return await res.json();
 
-    const texto = await res.text();
-    // 403 também significa "pedidos demais", que não é falta de acesso.
-    const semAcesso =
-      res.status === 404 ||
-      (res.status === 403 && !/rateLimit|quota/i.test(texto));
-    throw new DriveError(
-      semAcesso,
-      `Drive API (${id}): ${res.status} ${texto}`,
-    );
+      const texto = await res.text();
+      // 403 também significa "pedidos demais", que não é falta de acesso.
+      const excesso = res.status === 429 ||
+        (res.status === 403 && /rateLimit|quota/i.test(texto));
+      if ((excesso || res.status >= 500) && tentativa < TENTATIVAS_EXTRAS) {
+        await new Promise((ok) => setTimeout(ok, 500 * 3 ** tentativa));
+        continue;
+      }
+      throw new DriveError(
+        res.status === 404 || (res.status === 403 && !excesso),
+        `Drive API (${id}): ${res.status} ${texto}`,
+      );
+    }
   }
 }

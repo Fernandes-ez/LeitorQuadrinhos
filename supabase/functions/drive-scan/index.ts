@@ -6,6 +6,16 @@ import {
   requireAuthenticatedPerfil,
 } from '../_shared/google_drive.ts';
 import { Acervo, type DriveItem, FOLDER_MIME } from '../_shared/acervo.ts';
+import { emParalelo } from '../_shared/paralelo.ts';
+import {
+  type Contagem,
+  contagemZerada,
+  varrerPorEditora,
+} from '../_shared/partes.ts';
+
+const PERSONAGENS_JUNTOS = 4;
+const SAGAS_JUNTAS = 3;
+const MANGAS_JUNTOS = 6;
 
 function findImageId(items: DriveItem[], prefix: string): string | null {
   const lower = prefix.toLowerCase();
@@ -129,6 +139,364 @@ async function pruneMissingByKey(
   return staleIds.length;
 }
 
+/** Varre uma editora inteira: personagens, sagas e capítulos. */
+async function varrerEditora(
+  // deno-lint-ignore no-explicit-any
+  adminClient: any,
+  acervo: Acervo,
+  editoraFolder: DriveItem,
+): Promise<Contagem> {
+  const counts = contagemZerada();
+  // Separado do `await` porque somas em paralelo se perderiam no `+=`.
+  const remover = async (
+    table: string,
+    keyCol: string,
+    activeKeys: string[],
+    parentCol: string,
+    parentId: string,
+  ) => {
+    const n = await pruneMissingByKey(
+      adminClient,
+      table,
+      keyCol,
+      activeKeys,
+      parentCol,
+      parentId,
+    );
+    counts.removidos += n;
+  };
+
+  const editoraItems = await acervo.listar(editoraFolder.id);
+  // Atalho sem acesso: mantém no catálogo o que já existia.
+  if (!editoraItems) return counts;
+  const logoId = findImageId(editoraItems, 'logo.');
+
+  const { data: editoraRow, error: edErr } = await adminClient
+    .from('editoras')
+    .upsert(
+      {
+        drive_folder_id: editoraFolder.id,
+        nome: editoraFolder.name,
+        logo_drive_id: logoId,
+      },
+      { onConflict: 'drive_folder_id' },
+    )
+    .select('id, tipo')
+    .single();
+
+  if (edErr) throw edErr;
+  counts.editoras++;
+
+  const isMangaRoot =
+    editoraRow.tipo === 'manga' || /mang[aá]/i.test(editoraFolder.name);
+
+  if (isMangaRoot && editoraRow.tipo !== 'manga') {
+    await adminClient
+      .from('editoras')
+      .update({ tipo: 'manga' })
+      .eq('id', editoraRow.id);
+  }
+
+  if (isMangaRoot) {
+    // Estrutura de Mangás: Mangás -> Nome do Mangá (saga) -> capítulos
+    const { data: mangaPersonagem, error: mpErr } = await adminClient
+      .from('personagens')
+      .upsert(
+        {
+          editora_id: editoraRow.id,
+          drive_folder_id: editoraFolder.id,
+          nome: editoraFolder.name,
+          icone_drive_id: logoId,
+        },
+        { onConflict: 'drive_folder_id' },
+      )
+      .select('id')
+      .single();
+
+    if (mpErr) throw mpErr;
+    counts.personagens++;
+
+    const mangaFolders = editoraItems.filter(
+      (i) => i.mimeType === FOLDER_MIME,
+    );
+
+    await emParalelo(mangaFolders, MANGAS_JUNTOS, async (mangaFolder) => {
+      const conteudo = await listComicFilesRecursive(
+        acervo,
+        mangaFolder.id,
+      );
+      if (!conteudo) return;
+      const { items: mangaItems, comics: rawComics, completo } = conteudo;
+      const capaId =
+        findImageId(mangaItems, 'capa.') ??
+        findImageId(mangaItems, 'icone.');
+
+      const { data: sagaRow, error: saErr } = await adminClient
+        .from('sagas')
+        .upsert(
+          {
+            personagem_id: mangaPersonagem.id,
+            drive_folder_id: mangaFolder.id,
+            titulo: mangaFolder.name,
+            capa_drive_id: capaId,
+            ordem_leitura: parseChapterNumber(mangaFolder.name, 1),
+          },
+          { onConflict: 'drive_folder_id' },
+        )
+        .select('id, sinopse, autor, tags')
+        .single();
+
+      if (saErr) throw saErr;
+      counts.sagas++;
+
+      const cbzFiles = rawComics.sort((a, b) =>
+        a.relativePath.localeCompare(b.relativePath, undefined, {
+          numeric: true,
+        })
+      );
+
+      const hasSubfolders = cbzFiles.some((c) => c.subLabel.length > 0);
+      if (cbzFiles.length > 0) {
+        const capRows = cbzFiles.map((entry, idx) => {
+          const baseTitle = stripComicExtension(entry.item.name);
+          const titulo = entry.subLabel
+            ? `${entry.subLabel} • ${baseTitle}`
+            : baseTitle;
+          const numero = hasSubfolders
+            ? idx + 1
+            : parseChapterNumber(entry.item.name, idx + 1);
+          return {
+            saga_id: sagaRow.id,
+            drive_file_id: entry.item.id,
+            numero,
+            titulo,
+            tamanho_bytes: entry.item.size
+              ? Number(entry.item.size)
+              : null,
+          };
+        });
+
+        const { error: capErr } = await adminClient
+          .from('capitulos')
+          .upsert(capRows, { onConflict: 'drive_file_id' });
+
+        if (capErr) throw capErr;
+        counts.capitulos += capRows.length;
+      }
+
+      if (completo) {
+        await remover(
+          'capitulos',
+          'drive_file_id',
+          cbzFiles.map((e) => e.item.id),
+          'saga_id',
+          sagaRow.id,
+        );
+      }
+    });
+
+    await remover(
+      'sagas',
+      'drive_folder_id',
+      mangaFolders.map((f) => f.id),
+      'personagem_id',
+      mangaPersonagem.id,
+    );
+
+    // Remove personagens antigos criados quando a pasta era tratada como HQ
+    await adminClient
+      .from('personagens')
+      .delete()
+      .eq('editora_id', editoraRow.id)
+      .neq('drive_folder_id', editoraFolder.id);
+
+    return counts;
+  }
+
+  // Nível 2: Personagens / Franquias
+  const personagemFolders = editoraItems.filter(
+    (i) => i.mimeType === FOLDER_MIME,
+  );
+
+  await emParalelo(personagemFolders, PERSONAGENS_JUNTOS, async (personagemFolder) => {
+    const personagemItems = await acervo.listar(personagemFolder.id);
+    if (!personagemItems) return;
+    const iconeId = findImageId(personagemItems, 'icone.');
+
+    const { data: personagemRow, error: peErr } = await adminClient
+      .from('personagens')
+      .upsert(
+        {
+          editora_id: editoraRow.id,
+          drive_folder_id: personagemFolder.id,
+          nome: personagemFolder.name,
+          icone_drive_id: iconeId,
+        },
+        { onConflict: 'drive_folder_id' },
+      )
+      .select('id')
+      .single();
+
+    if (peErr) throw peErr;
+    counts.personagens++;
+
+    // Arquivos direto no nível 2 (comum em Mangás: Editora -> Obra -> capítulos)
+    const directComics = personagemItems
+      .filter(isComicFile)
+      .sort((a, b) =>
+        a.name.localeCompare(b.name, undefined, { numeric: true })
+      );
+
+    if (directComics.length > 0) {
+      const { data: directSagaRow, error: dsErr } = await adminClient
+        .from('sagas')
+        .upsert(
+          {
+            personagem_id: personagemRow.id,
+            drive_folder_id: personagemFolder.id,
+            titulo: personagemFolder.name,
+            capa_drive_id: iconeId,
+          },
+          { onConflict: 'drive_folder_id' },
+        )
+        .select('id, sinopse, autor, tags')
+        .single();
+
+      if (dsErr) throw dsErr;
+      counts.sagas++;
+
+      const capRows = directComics.map((cbz, idx) => ({
+        saga_id: directSagaRow.id,
+        drive_file_id: cbz.id,
+        numero: parseChapterNumber(cbz.name, idx + 1),
+        titulo: stripComicExtension(cbz.name),
+        tamanho_bytes: cbz.size ? Number(cbz.size) : null,
+      }));
+
+      const { error: capErr } = await adminClient
+        .from('capitulos')
+        .upsert(capRows, { onConflict: 'drive_file_id' });
+
+      if (capErr) throw capErr;
+      counts.capitulos += capRows.length;
+
+      if (!acervo.estaIncompleta(personagemFolder.id)) {
+        await remover(
+          'capitulos',
+          'drive_file_id',
+          directComics.map((c) => c.id),
+          'saga_id',
+          directSagaRow.id,
+        );
+      }
+    }
+
+    // Nível 3: Sagas / Arcos
+    const sagaFolders = personagemItems.filter(
+      (i) => i.mimeType === FOLDER_MIME,
+    );
+
+    await emParalelo(sagaFolders, SAGAS_JUNTAS, async (sagaFolder) => {
+      const conteudo = await listComicFilesRecursive(
+        acervo,
+        sagaFolder.id,
+      );
+      if (!conteudo) return;
+      const { items: sagaItems, comics: rawComics, completo } = conteudo;
+      const capaId = findImageId(sagaItems, 'capa.');
+
+      const ordemLeitura = parseChapterNumber(sagaFolder.name, 1);
+      const { data: sagaRow, error: saErr } = await adminClient
+        .from('sagas')
+        .upsert(
+          {
+            personagem_id: personagemRow.id,
+            drive_folder_id: sagaFolder.id,
+            titulo: sagaFolder.name,
+            capa_drive_id: capaId,
+            ordem_leitura: ordemLeitura,
+          },
+          { onConflict: 'drive_folder_id' },
+        )
+        .select('id, sinopse, autor, tags')
+        .single();
+
+      if (saErr) throw saErr;
+      counts.sagas++;
+
+      // Capítulos (.cbz, .cbr, .pdf, .zip) em lote ordenados por caminho relativo
+      const cbzFiles = rawComics.sort((a, b) =>
+        a.relativePath.localeCompare(b.relativePath, undefined, {
+          numeric: true,
+        })
+      );
+
+      const hasSubfolders = cbzFiles.some((c) => c.subLabel.length > 0);
+      if (cbzFiles.length > 0) {
+        const capRows = cbzFiles.map((entry, idx) => {
+          const baseTitle = stripComicExtension(entry.item.name);
+          const titulo = entry.subLabel
+            ? `${entry.subLabel} • ${baseTitle}`
+            : baseTitle;
+          const numero = hasSubfolders
+            ? idx + 1
+            : parseChapterNumber(entry.item.name, idx + 1);
+          return {
+            saga_id: sagaRow.id,
+            drive_file_id: entry.item.id,
+            numero,
+            titulo,
+            tamanho_bytes: entry.item.size
+              ? Number(entry.item.size)
+              : null,
+          };
+        });
+
+        const { error: capErr } = await adminClient
+          .from('capitulos')
+          .upsert(capRows, { onConflict: 'drive_file_id' });
+
+        if (capErr) throw capErr;
+        counts.capitulos += capRows.length;
+      }
+
+      if (completo) {
+        await remover(
+          'capitulos',
+          'drive_file_id',
+          cbzFiles.map((e) => e.item.id),
+          'saga_id',
+          sagaRow.id,
+        );
+      }
+    });
+
+    const activeSagaFolders = [
+      ...sagaFolders.map((f) => f.id),
+      ...(directComics.length > 0 ||
+          acervo.estaIncompleta(personagemFolder.id)
+        ? [personagemFolder.id]
+        : []),
+    ];
+    await remover(
+      'sagas',
+      'drive_folder_id',
+      activeSagaFolders,
+      'personagem_id',
+      personagemRow.id,
+    );
+  });
+
+  await remover(
+    'personagens',
+    'drive_folder_id',
+    personagemFolders.map((f) => f.id),
+    'editora_id',
+    editoraRow.id,
+  );
+  return counts;
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -177,355 +545,44 @@ Deno.serve(async (req) => {
 
     const acervo = new Acervo(await getGoogleAccessToken(getServiceAccount()));
 
-    const counts = {
-      editoras: 0,
-      personagens: 0,
-      sagas: 0,
-      capitulos: 0,
-      removidos: 0,
-    };
-
-    // Nível 1: Editoras
     const rootItems = (await acervo.listar(rootFolderId)) ?? [];
     const editoraFolders = rootItems.filter((i) => i.mimeType === FOLDER_MIME);
+    // Raiz vazia é sinal de problema no Drive, não de acervo apagado.
+    if (editoraFolders.length === 0) {
+      throw new Error('Nenhuma pasta de editora encontrada na raiz do acervo.');
+    }
 
-    for (const editoraFolder of editoraFolders) {
-      const editoraItems = await acervo.listar(editoraFolder.id);
-      // Atalho sem acesso: mantém no catálogo o que já existia.
-      if (!editoraItems) continue;
-      const logoId = findImageId(editoraItems, 'logo.');
-
-      const { data: editoraRow, error: edErr } = await adminClient
-        .from('editoras')
-        .upsert(
-          {
-            drive_folder_id: editoraFolder.id,
-            nome: editoraFolder.name,
-            logo_drive_id: logoId,
-          },
-          { onConflict: 'drive_folder_id' },
-        )
-        .select('id, tipo')
-        .single();
-
-      if (edErr) throw edErr;
-      counts.editoras++;
-
-      const isMangaRoot =
-        editoraRow.tipo === 'manga' || /mang[aá]/i.test(editoraFolder.name);
-
-      if (isMangaRoot && editoraRow.tipo !== 'manga') {
-        await adminClient
-          .from('editoras')
-          .update({ tipo: 'manga' })
-          .eq('id', editoraRow.id);
-      }
-
-      if (isMangaRoot) {
-        // Estrutura de Mangás: Mangás -> Nome do Mangá (saga) -> capítulos
-        const { data: mangaPersonagem, error: mpErr } = await adminClient
-          .from('personagens')
-          .upsert(
-            {
-              editora_id: editoraRow.id,
-              drive_folder_id: editoraFolder.id,
-              nome: editoraFolder.name,
-              icone_drive_id: logoId,
-            },
-            { onConflict: 'drive_folder_id' },
-          )
-          .select('id')
-          .single();
-
-        if (mpErr) throw mpErr;
-        counts.personagens++;
-
-        const mangaFolders = editoraItems.filter(
-          (i) => i.mimeType === FOLDER_MIME,
-        );
-
-        for (const mangaFolder of mangaFolders) {
-          const conteudo = await listComicFilesRecursive(
-            acervo,
-            mangaFolder.id,
-          );
-          if (!conteudo) continue;
-          const { items: mangaItems, comics: rawComics, completo } = conteudo;
-          const capaId =
-            findImageId(mangaItems, 'capa.') ??
-            findImageId(mangaItems, 'icone.');
-
-          const { data: sagaRow, error: saErr } = await adminClient
-            .from('sagas')
-            .upsert(
-              {
-                personagem_id: mangaPersonagem.id,
-                drive_folder_id: mangaFolder.id,
-                titulo: mangaFolder.name,
-                capa_drive_id: capaId,
-                ordem_leitura: parseChapterNumber(mangaFolder.name, 1),
-              },
-              { onConflict: 'drive_folder_id' },
-            )
-            .select('id, sinopse, autor, tags')
-            .single();
-
-          if (saErr) throw saErr;
-          counts.sagas++;
-
-          const cbzFiles = rawComics.sort((a, b) =>
-            a.relativePath.localeCompare(b.relativePath, undefined, {
-              numeric: true,
-            })
-          );
-
-          const hasSubfolders = cbzFiles.some((c) => c.subLabel.length > 0);
-          if (cbzFiles.length > 0) {
-            const capRows = cbzFiles.map((entry, idx) => {
-              const baseTitle = stripComicExtension(entry.item.name);
-              const titulo = entry.subLabel
-                ? `${entry.subLabel} • ${baseTitle}`
-                : baseTitle;
-              const numero = hasSubfolders
-                ? idx + 1
-                : parseChapterNumber(entry.item.name, idx + 1);
-              return {
-                saga_id: sagaRow.id,
-                drive_file_id: entry.item.id,
-                numero,
-                titulo,
-                tamanho_bytes: entry.item.size
-                  ? Number(entry.item.size)
-                  : null,
-              };
-            });
-
-            const { error: capErr } = await adminClient
-              .from('capitulos')
-              .upsert(capRows, { onConflict: 'drive_file_id' });
-
-            if (capErr) throw capErr;
-            counts.capitulos += capRows.length;
-          }
-
-          if (completo) {
-            counts.removidos += await pruneMissingByKey(
-              adminClient,
-              'capitulos',
-              'drive_file_id',
-              cbzFiles.map((e) => e.item.id),
-              'saga_id',
-              sagaRow.id,
-            );
-          }
-        }
-
-        counts.removidos += await pruneMissingByKey(
-          adminClient,
-          'sagas',
-          'drive_folder_id',
-          mangaFolders.map((f) => f.id),
-          'personagem_id',
-          mangaPersonagem.id,
-        );
-
-        // Remove personagens antigos criados quando a pasta era tratada como HQ
-        await adminClient
-          .from('personagens')
-          .delete()
-          .eq('editora_id', editoraRow.id)
-          .neq('drive_folder_id', editoraFolder.id);
-
-        continue;
-      }
-
-      // Nível 2: Personagens / Franquias
-      const personagemFolders = editoraItems.filter(
-        (i) => i.mimeType === FOLDER_MIME,
-      );
-
-      for (const personagemFolder of personagemFolders) {
-        const personagemItems = await acervo.listar(personagemFolder.id);
-        if (!personagemItems) continue;
-        const iconeId = findImageId(personagemItems, 'icone.');
-
-        const { data: personagemRow, error: peErr } = await adminClient
-          .from('personagens')
-          .upsert(
-            {
-              editora_id: editoraRow.id,
-              drive_folder_id: personagemFolder.id,
-              nome: personagemFolder.name,
-              icone_drive_id: iconeId,
-            },
-            { onConflict: 'drive_folder_id' },
-          )
-          .select('id')
-          .single();
-
-        if (peErr) throw peErr;
-        counts.personagens++;
-
-        // Arquivos direto no nível 2 (comum em Mangás: Editora -> Obra -> capítulos)
-        const directComics = personagemItems
-          .filter(isComicFile)
-          .sort((a, b) =>
-            a.name.localeCompare(b.name, undefined, { numeric: true })
-          );
-
-        if (directComics.length > 0) {
-          const { data: directSagaRow, error: dsErr } = await adminClient
-            .from('sagas')
-            .upsert(
-              {
-                personagem_id: personagemRow.id,
-                drive_folder_id: personagemFolder.id,
-                titulo: personagemFolder.name,
-                capa_drive_id: iconeId,
-              },
-              { onConflict: 'drive_folder_id' },
-            )
-            .select('id, sinopse, autor, tags')
-            .single();
-
-          if (dsErr) throw dsErr;
-          counts.sagas++;
-
-          const capRows = directComics.map((cbz, idx) => ({
-            saga_id: directSagaRow.id,
-            drive_file_id: cbz.id,
-            numero: parseChapterNumber(cbz.name, idx + 1),
-            titulo: stripComicExtension(cbz.name),
-            tamanho_bytes: cbz.size ? Number(cbz.size) : null,
-          }));
-
-          const { error: capErr } = await adminClient
-            .from('capitulos')
-            .upsert(capRows, { onConflict: 'drive_file_id' });
-
-          if (capErr) throw capErr;
-          counts.capitulos += capRows.length;
-
-          if (!acervo.estaIncompleta(personagemFolder.id)) {
-            counts.removidos += await pruneMissingByKey(
-              adminClient,
-              'capitulos',
-              'drive_file_id',
-              directComics.map((c) => c.id),
-              'saga_id',
-              directSagaRow.id,
-            );
-          }
-        }
-
-        // Nível 3: Sagas / Arcos
-        const sagaFolders = personagemItems.filter(
-          (i) => i.mimeType === FOLDER_MIME,
-        );
-
-        for (const sagaFolder of sagaFolders) {
-          const conteudo = await listComicFilesRecursive(
-            acervo,
-            sagaFolder.id,
-          );
-          if (!conteudo) continue;
-          const { items: sagaItems, comics: rawComics, completo } = conteudo;
-          const capaId = findImageId(sagaItems, 'capa.');
-
-          const ordemLeitura = parseChapterNumber(sagaFolder.name, 1);
-          const { data: sagaRow, error: saErr } = await adminClient
-            .from('sagas')
-            .upsert(
-              {
-                personagem_id: personagemRow.id,
-                drive_folder_id: sagaFolder.id,
-                titulo: sagaFolder.name,
-                capa_drive_id: capaId,
-                ordem_leitura: ordemLeitura,
-              },
-              { onConflict: 'drive_folder_id' },
-            )
-            .select('id, sinopse, autor, tags')
-            .single();
-
-          if (saErr) throw saErr;
-          counts.sagas++;
-
-          // Capítulos (.cbz, .cbr, .pdf, .zip) em lote ordenados por caminho relativo
-          const cbzFiles = rawComics.sort((a, b) =>
-            a.relativePath.localeCompare(b.relativePath, undefined, {
-              numeric: true,
-            })
-          );
-
-          const hasSubfolders = cbzFiles.some((c) => c.subLabel.length > 0);
-          if (cbzFiles.length > 0) {
-            const capRows = cbzFiles.map((entry, idx) => {
-              const baseTitle = stripComicExtension(entry.item.name);
-              const titulo = entry.subLabel
-                ? `${entry.subLabel} • ${baseTitle}`
-                : baseTitle;
-              const numero = hasSubfolders
-                ? idx + 1
-                : parseChapterNumber(entry.item.name, idx + 1);
-              return {
-                saga_id: sagaRow.id,
-                drive_file_id: entry.item.id,
-                numero,
-                titulo,
-                tamanho_bytes: entry.item.size
-                  ? Number(entry.item.size)
-                  : null,
-              };
-            });
-
-            const { error: capErr } = await adminClient
-              .from('capitulos')
-              .upsert(capRows, { onConflict: 'drive_file_id' });
-
-            if (capErr) throw capErr;
-            counts.capitulos += capRows.length;
-          }
-
-          if (completo) {
-            counts.removidos += await pruneMissingByKey(
-              adminClient,
-              'capitulos',
-              'drive_file_id',
-              cbzFiles.map((e) => e.item.id),
-              'saga_id',
-              sagaRow.id,
-            );
-          }
-        }
-
-        const activeSagaFolders = [
-          ...sagaFolders.map((f) => f.id),
-          ...(directComics.length > 0 ||
-              acervo.estaIncompleta(personagemFolder.id)
-            ? [personagemFolder.id]
-            : []),
-        ];
-        counts.removidos += await pruneMissingByKey(
-          adminClient,
-          'sagas',
-          'drive_folder_id',
-          activeSagaFolders,
-          'personagem_id',
-          personagemRow.id,
-        );
-      }
-
-      counts.removidos += await pruneMissingByKey(
-        adminClient,
-        'personagens',
-        'drive_folder_id',
-        personagemFolders.map((f) => f.id),
-        'editora_id',
-        editoraRow.id,
+    const { editora: editoraId } = await req.json().catch(() => ({}));
+    if (editoraId) {
+      const editoraFolder = editoraFolders.find((f) => f.id === editoraId);
+      if (!editoraFolder) throw new Error('Editora não encontrada no acervo.');
+      const counts = await varrerEditora(adminClient, acervo, editoraFolder);
+      const { atalhosSemAcesso } = acervo;
+      return new Response(
+        JSON.stringify({ ok: true, counts, atalhosSemAcesso }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
       );
     }
 
+    // Repassa a credencial de quem chamou: cada parte confere o acesso de novo.
+    const credenciais: Record<string, string> = {};
+    for (const nome of ['authorization', 'apikey', 'x-cron-secret']) {
+      const valor = req.headers.get(nome);
+      if (valor) credenciais[nome] = valor;
+    }
+    const { counts, atalhosSemAcesso, falhas } = await varrerPorEditora(
+      `${Deno.env.get('SUPABASE_URL')}/functions/v1/drive-scan`,
+      credenciais,
+      editoraFolders,
+    );
+    if (falhas.length > 0) {
+      throw new Error(
+        `Não terminou de varrer: ${falhas.join('; ')}. ` +
+          'O que já estava no catálogo foi mantido.',
+      );
+    }
+
+    // Só remove editoras depois que todas as partes terminaram.
     counts.removidos += await pruneMissingByKey(
       adminClient,
       'editoras',
@@ -533,7 +590,6 @@ Deno.serve(async (req) => {
       editoraFolders.map((f) => f.id),
     );
 
-    const { atalhosSemAcesso } = acervo;
     return new Response(
       JSON.stringify({ ok: true, counts, atalhosSemAcesso }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
