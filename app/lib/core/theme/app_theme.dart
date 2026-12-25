@@ -11,7 +11,7 @@ class AppTheme {
   static const Color surfaceElevated = Color(0xFF1C1F29);
   static const Color borderHairline = Color(0xFF262A36);
   static const Color textPrimary = Color(0xFFF5F6FA);
-  static const Color textMuted = Color(0xFF8E95A9);
+  static const Color textMuted = Color(0xFFA3AABD);
 
   static Color parseHexColor(String? hex) {
     if (hex == null || hex.trim().isEmpty) return defaultAccent;
@@ -120,10 +120,14 @@ class AppTheme {
           side: const BorderSide(color: borderHairline, width: 1),
         ),
       ),
+      snackBarTheme: const SnackBarThemeData(
+        backgroundColor: textPrimary,
+        actionTextColor: bgInk,
+      ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: const Color(0xFF0F1117),
         surfaceTintColor: Colors.transparent,
-        indicatorColor: accentColor.withValues(alpha: 0.18),
+        indicatorColor: accentColor,
         height: 68,
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
@@ -136,7 +140,7 @@ class AppTheme {
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return IconThemeData(
-            color: selected ? accentColor : textMuted,
+            color: selected ? Colors.white : textMuted,
             size: 23,
           );
         }),

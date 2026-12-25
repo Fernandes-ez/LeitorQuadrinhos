@@ -4,13 +4,11 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../shared/widgets/features_onboarding_sheet.dart';
 import '../../../shared/widgets/user_avatar.dart';
+import '../../admin/presentation/admin_page.dart';
 import '../../auth/data/device_service.dart';
-import '../../catalog/presentation/member_lists_page.dart';
-import '../../reader/presentation/downloads_page.dart';
-import '../../reader/presentation/reader_page.dart';
+import '../../search/data/catalog_index.dart';
 import 'club_badges_section.dart';
 import 'public_profile_page.dart';
-import 'reading_diary_page.dart';
 import 'top_sagas_section.dart';
 import 'user_posts_section.dart';
 
@@ -29,9 +27,13 @@ class ProfilePage extends StatefulWidget {
   const ProfilePage({
     super.key,
     required this.perfil,
+    this.onCatalogChanged,
   });
 
   final PerfilUsuario perfil;
+
+  /// Chamado ao voltar do Painel Admin, que pode ter mudado o acervo.
+  final VoidCallback? onCatalogChanged;
 
   @override
   State<ProfilePage> createState() => _ProfilePageState();
@@ -207,88 +209,6 @@ class _ProfilePageState extends State<ProfilePage> {
     return stats;
   }
 
-  Future<void> _showSavedBookmarksSheet() async {
-    final uid = _client.auth.currentUser?.id;
-    if (uid == null) return;
-    final rows = await _client
-        .from('marcadores_leitura')
-        .select('id, pagina, nota, criado_em, capitulos(*, sagas(titulo))')
-        .eq('usuario_id', uid)
-        .order('criado_em', ascending: false)
-        .limit(50);
-    if (!mounted) return;
-    final list = (rows as List<dynamic>)
-        .map((e) => Map<String, dynamic>.from(e as Map))
-        .toList();
-
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => SafeArea(
-        child: SizedBox(
-          height: MediaQuery.sizeOf(ctx).height * 0.65,
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(14),
-                child: Text(
-                  'Momentos Marcados (${list.length})',
-                  style: Theme.of(ctx)
-                      .textTheme
-                      .titleMedium
-                      ?.copyWith(fontWeight: FontWeight.bold),
-                ),
-              ),
-              Expanded(
-                child: list.isEmpty
-                    ? const Center(
-                        child: Text(
-                          'Nenhum marcador salvo com nota ainda.',
-                        ),
-                      )
-                    : ListView.builder(
-                        itemCount: list.length,
-                        itemBuilder: (_, i) {
-                          final m = list[i];
-                          final cap = m['capitulos'] as Map<String, dynamic>?;
-                          final saga = cap?['sagas'] as Map<String, dynamic>?;
-                          final nota = (m['nota'] as String?) ?? '';
-                          final pag = (m['pagina'] as num?)?.toInt() ?? 1;
-                          return ListTile(
-                            leading: const Icon(Icons.bookmark_rounded),
-                            title: Text(
-                              '${(saga?['titulo'] as String?) ?? 'Saga'} • Cap. ${cap?['numero'] ?? '?'} (Pág. $pag)',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            subtitle: nota.isNotEmpty
-                                ? Text(nota, maxLines: 2)
-                                : null,
-                            onTap: cap == null
-                                ? null
-                                : () {
-                                    Navigator.pop(ctx);
-                                    Navigator.of(context).push(
-                                      MaterialPageRoute(
-                                        builder: (_) => ReaderPage(
-                                          capitulo: Map<String, dynamic>.from(
-                                              cap),
-                                          initialPage: pag,
-                                        ),
-                                      ),
-                                    );
-                                  },
-                          );
-                        },
-                      ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -435,6 +355,24 @@ class _ProfilePageState extends State<ProfilePage> {
             ),
           ),
         ),
+        if (widget.perfil.isAdmin) ...[
+          const SizedBox(height: 12),
+          Card(
+            clipBehavior: Clip.antiAlias,
+            child: ListTile(
+              leading: const Icon(Icons.admin_panel_settings_outlined),
+              title: const Text('Painel Admin'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => const AdminPage()),
+                );
+                CatalogIndex.invalidate();
+                widget.onCatalogChanged?.call();
+              },
+            ),
+          ),
+        ],
         const SizedBox(height: 14),
         SegmentedButton<int>(
           segments: const [
@@ -450,8 +388,8 @@ class _ProfilePageState extends State<ProfilePage> {
             ),
             ButtonSegment(
               value: 2,
-              label: Text('Biblioteca'),
-              icon: Icon(Icons.folder_outlined, size: 16),
+              label: Text('Conta'),
+              icon: Icon(Icons.settings_outlined, size: 16),
             ),
           ],
           selected: {_sectionIndex},
@@ -595,46 +533,6 @@ class _ProfilePageState extends State<ProfilePage> {
                       key: const ValueKey('profile_sec_2'),
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-          Card(
-            child: Column(
-              children: [
-                ListTile(
-                  leading: const Icon(Icons.flag_outlined),
-                  title: const Text('Diário de Leitura & Meta Anual'),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const ReadingDiaryPage()),
-                  ),
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.playlist_play_rounded),
-                  title: const Text('Listas da Comunidade'),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const MemberListsPage()),
-                  ),
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.bookmarks_outlined),
-                  title: const Text('Momentos Marcados'),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: _showSavedBookmarksSheet,
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.download_done_rounded),
-                  title: const Text('Gerenciar Downloads Offline'),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const DownloadsPage()),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 20),
           Text(
             widget.perfil.hasUnlimitedDevices
                 ? 'Aparelhos (${widget.perfil.aparelhos.length} / Ilimitado)'

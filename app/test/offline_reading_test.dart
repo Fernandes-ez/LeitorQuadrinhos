@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:leitor_quadrinhos/features/auth/data/device_service.dart';
+import 'package:leitor_quadrinhos/features/library/presentation/downloads_view.dart';
 import 'package:leitor_quadrinhos/features/reader/data/comic_reader_service.dart';
 import 'package:leitor_quadrinhos/features/reader/presentation/downloads_page.dart';
 import 'package:leitor_quadrinhos/features/reader/presentation/reader_page.dart';
@@ -146,12 +147,74 @@ void main() {
     await tester.runAsync(() async {
       await tester
           .pumpWidget(MaterialApp(home: DownloadsPage(onReconnect: () {})));
-      for (var i = 0; i < 40 && find.text('Um').evaluate().isEmpty; i++) {
+      for (var i = 0; i < 40 && find.textContaining('Um').evaluate().isEmpty; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 100));
         await tester.pump();
       }
     });
-    expect(find.text('Um'), findsOneWidget);
+    expect(find.textContaining('Um'), findsOneWidget);
     expect(find.text('Reconectar'), findsOneWidget);
+  });
+
+  testWidgets('downloads agrupam por saga e só somem depois do Desfazer',
+      (tester) async {
+    final service = ComicReaderService();
+    Finder grupo() => find.text('2 edições, menos de 1 MB');
+    Future<void> assentar() async {
+      // As capas em carregamento se movem sem parar.
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    Future<void> ate(bool Function() pronto) => tester.runAsync(() async {
+          for (var i = 0; i < 40 && !pronto(); i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+            await tester.pump();
+          }
+        });
+
+    await tester.runAsync(() async {
+      for (final n in [1, 2]) {
+        final id = 'farol$n';
+        await File('${dir.path}/comics/$id.cbz').writeAsBytes([1, 2, 3]);
+        await service.rememberOffline({
+          'id': id,
+          'numero': n,
+          'titulo': 'Parte $n',
+          'saga_id': 'farol',
+          'drive_file_id': 'f$n',
+          'sagas': {'titulo': 'O Farol'},
+        });
+      }
+      await tester.pumpWidget(const MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(child: DownloadsView(offline: true)),
+        ),
+      ));
+    });
+    await ate(() => grupo().evaluate().isNotEmpty);
+    expect(find.text('O Farol'), findsOneWidget);
+
+    await tester.tap(find.text('O Farol'));
+    await tester.pump();
+    expect(find.text('Edição 2, Parte 2'), findsOneWidget);
+
+    final apagar = find.byTooltip('Apagar O Farol deste aparelho');
+    await tester.tap(apagar);
+    await assentar();
+    expect(find.text('O Farol'), findsNothing);
+    await tester.tap(find.text('Desfazer'));
+    await assentar();
+    await ate(() => grupo().evaluate().isNotEmpty);
+    expect(grupo(), findsOneWidget);
+
+    await tester.tap(apagar);
+    await assentar();
+    await tester.pump(const Duration(seconds: 5));
+    await assentar();
+    await ate(() => !File('${dir.path}/comics/farol2.cbz').existsSync());
+    expect(File('${dir.path}/comics/farol1.cbz').existsSync(), isFalse);
+    expect(File('${dir.path}/comics/farol2.cbz').existsSync(), isFalse);
+    expect(File('${dir.path}/comics/cap1.cbz').existsSync(), isTrue);
   });
 }

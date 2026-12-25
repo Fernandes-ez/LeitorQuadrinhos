@@ -84,7 +84,7 @@ class _FeaturesOnboardingSheetState extends State<_FeaturesOnboardingSheet> {
       title: 'Comentários no Fim & Notas nos Marcadores',
       description:
           'Ao chegar ao final do capítulo, veja os comentários mais curtidos e opine na hora. E ao salvar um marcador, adicione uma nota pessoal sobre aquela página.',
-      whereToFind: 'Onde encontrar: fim do capítulo no Leitor e Perfil → Momentos Marcados',
+      whereToFind: 'Onde encontrar: fim do capítulo no Leitor e Biblioteca → Momentos',
       icon: Icons.bookmark_added_rounded,
     ),
     _OnboardingSlide(
