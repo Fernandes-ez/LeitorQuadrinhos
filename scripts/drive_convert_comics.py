@@ -56,21 +56,12 @@ def build_drive_service(sa_raw: str):
     return build("drive", "v3", credentials=creds, cache_discovery=False)
 
 
-def normalize_item(raw: dict) -> dict:
-    """Resolve atalhos do Drive para o alvo real mantendo o nome local."""
-    if raw.get("mimeType") == SHORTCUT_MIME:
-        target = raw.get("shortcutDetails") or {}
-        if target.get("targetId"):
-            return {
-                "id": target["targetId"],
-                "name": raw["name"],
-                "mimeType": target.get("targetMimeType") or raw["mimeType"],
-            }
-    return raw
-
-
 def list_children(service, folder_id: str) -> list[dict]:
-    """Lista todos os itens não-excluídos dentro de uma pasta do Drive."""
+    """Lista os itens não-excluídos de uma pasta do Drive, sem os atalhos.
+
+    O destino de um atalho pode ser de outra pessoa, e a conversão substitui ou
+    manda para a lixeira o arquivo original: por isso atalhos nunca são seguidos.
+    """
     items: list[dict] = []
     page_token: str | None = None
 
@@ -79,7 +70,7 @@ def list_children(service, folder_id: str) -> list[dict]:
             service.files()
             .list(
                 q=f"'{folder_id}' in parents and trashed = false",
-                fields="nextPageToken, files(id, name, mimeType, shortcutDetails)",
+                fields="nextPageToken, files(id, name, mimeType)",
                 pageSize=1000,
                 supportsAllDrives=True,
                 includeItemsFromAllDrives=True,
@@ -88,7 +79,8 @@ def list_children(service, folder_id: str) -> list[dict]:
             .execute()
         )
         for raw in resp.get("files", []):
-            items.append(normalize_item(raw))
+            if raw.get("mimeType") != SHORTCUT_MIME:
+                items.append(raw)
         page_token = resp.get("nextPageToken")
         if not page_token:
             break

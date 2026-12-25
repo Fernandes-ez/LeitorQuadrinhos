@@ -5,68 +5,7 @@ import {
   getServiceAccount,
   requireAuthenticatedPerfil,
 } from '../_shared/google_drive.ts';
-
-interface DriveItem {
-  id: string;
-  name: string;
-  mimeType: string;
-  size?: string;
-  shortcutDetails?: {
-    targetId?: string;
-    targetMimeType?: string;
-  };
-}
-
-const FOLDER_MIME = 'application/vnd.google-apps.folder';
-const SHORTCUT_MIME = 'application/vnd.google-apps.shortcut';
-
-function normalizeItem(raw: DriveItem): DriveItem {
-  if (raw.mimeType === SHORTCUT_MIME && raw.shortcutDetails?.targetId) {
-    return {
-      id: raw.shortcutDetails.targetId,
-      name: raw.name,
-      mimeType: raw.shortcutDetails.targetMimeType ?? raw.mimeType,
-      size: raw.size,
-    };
-  }
-  return raw;
-}
-
-async function listFolderChildren(
-  accessToken: string,
-  folderId: string,
-): Promise<DriveItem[]> {
-  const items: DriveItem[] = [];
-  let pageToken: string | undefined;
-
-  do {
-    const params = new URLSearchParams({
-      q: `'${folderId}' in parents and trashed = false`,
-      fields: 'nextPageToken, files(id, name, mimeType, size, shortcutDetails)',
-      pageSize: '1000',
-      supportsAllDrives: 'true',
-      includeItemsFromAllDrives: 'true',
-    });
-    if (pageToken) params.set('pageToken', pageToken);
-
-    const res = await fetch(
-      `https://www.googleapis.com/drive/v3/files?${params.toString()}`,
-      { headers: { Authorization: `Bearer ${accessToken}` } },
-    );
-
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`Drive API (${folderId}): ${res.status} ${errText}`);
-    }
-
-    const json = await res.json();
-    const batch = ((json.files ?? []) as DriveItem[]).map(normalizeItem);
-    items.push(...batch);
-    pageToken = json.nextPageToken as string | undefined;
-  } while (pageToken);
-
-  return items;
-}
+import { Acervo, type DriveItem, FOLDER_MIME } from '../_shared/acervo.ts';
 
 function findImageId(items: DriveItem[], prefix: string): string | null {
   const lower = prefix.toLowerCase();
@@ -109,12 +48,16 @@ interface ComicWithPath {
 }
 
 async function listComicFilesRecursive(
-  accessToken: string,
+  acervo: Acervo,
   folderId: string,
   depth = 0,
   prefix = '',
-): Promise<{ items: DriveItem[]; comics: ComicWithPath[] }> {
-  const items = await listFolderChildren(accessToken, folderId);
+): Promise<
+  { items: DriveItem[]; comics: ComicWithPath[]; completo: boolean } | null
+> {
+  const items = await acervo.listar(folderId);
+  if (!items) return null;
+  let completo = !acervo.estaIncompleta(folderId);
   const comics: ComicWithPath[] = items
     .filter(isComicFile)
     .map((item) => ({
@@ -133,16 +76,22 @@ async function listComicFilesRecursive(
     for (const sub of subfolders) {
       const nextPrefix = prefix ? `${prefix} • ${sub.name}` : sub.name;
       const nested = await listComicFilesRecursive(
-        accessToken,
+        acervo,
         sub.id,
         depth + 1,
         nextPrefix,
       );
-      comics.push(...nested.comics);
+      if (!nested?.completo) completo = false;
+      if (nested) comics.push(...nested.comics);
     }
   }
 
-  return { items, comics };
+  // O mesmo arquivo pode chegar por dois caminhos; o banco recusaria o lote.
+  const vistos = new Set<string>();
+  const unicos = comics.filter(
+    (c) => !vistos.has(c.item.id) && vistos.add(c.item.id),
+  );
+  return { items, comics: unicos, completo };
 }
 
 function parseChapterNumber(filename: string, fallbackIndex: number): number {
@@ -226,7 +175,7 @@ Deno.serve(async (req) => {
       throw new Error('Secret DRIVE_ROOT_FOLDER_ID não configurado.');
     }
 
-    const accessToken = await getGoogleAccessToken(getServiceAccount());
+    const acervo = new Acervo(await getGoogleAccessToken(getServiceAccount()));
 
     const counts = {
       editoras: 0,
@@ -237,14 +186,13 @@ Deno.serve(async (req) => {
     };
 
     // Nível 1: Editoras
-    const rootItems = await listFolderChildren(accessToken, rootFolderId);
+    const rootItems = (await acervo.listar(rootFolderId)) ?? [];
     const editoraFolders = rootItems.filter((i) => i.mimeType === FOLDER_MIME);
 
     for (const editoraFolder of editoraFolders) {
-      const editoraItems = await listFolderChildren(
-        accessToken,
-        editoraFolder.id,
-      );
+      const editoraItems = await acervo.listar(editoraFolder.id);
+      // Atalho sem acesso: mantém no catálogo o que já existia.
+      if (!editoraItems) continue;
       const logoId = findImageId(editoraItems, 'logo.');
 
       const { data: editoraRow, error: edErr } = await adminClient
@@ -297,8 +245,12 @@ Deno.serve(async (req) => {
         );
 
         for (const mangaFolder of mangaFolders) {
-          const { items: mangaItems, comics: rawComics } =
-              await listComicFilesRecursive(accessToken, mangaFolder.id);
+          const conteudo = await listComicFilesRecursive(
+            acervo,
+            mangaFolder.id,
+          );
+          if (!conteudo) continue;
+          const { items: mangaItems, comics: rawComics, completo } = conteudo;
           const capaId =
             findImageId(mangaItems, 'capa.') ??
             findImageId(mangaItems, 'icone.');
@@ -356,14 +308,16 @@ Deno.serve(async (req) => {
             counts.capitulos += capRows.length;
           }
 
-          counts.removidos += await pruneMissingByKey(
-            adminClient,
-            'capitulos',
-            'drive_file_id',
-            cbzFiles.map((e) => e.item.id),
-            'saga_id',
-            sagaRow.id,
-          );
+          if (completo) {
+            counts.removidos += await pruneMissingByKey(
+              adminClient,
+              'capitulos',
+              'drive_file_id',
+              cbzFiles.map((e) => e.item.id),
+              'saga_id',
+              sagaRow.id,
+            );
+          }
         }
 
         counts.removidos += await pruneMissingByKey(
@@ -391,10 +345,8 @@ Deno.serve(async (req) => {
       );
 
       for (const personagemFolder of personagemFolders) {
-        const personagemItems = await listFolderChildren(
-          accessToken,
-          personagemFolder.id,
-        );
+        const personagemItems = await acervo.listar(personagemFolder.id);
+        if (!personagemItems) continue;
         const iconeId = findImageId(personagemItems, 'icone.');
 
         const { data: personagemRow, error: peErr } = await adminClient
@@ -454,14 +406,16 @@ Deno.serve(async (req) => {
           if (capErr) throw capErr;
           counts.capitulos += capRows.length;
 
-          counts.removidos += await pruneMissingByKey(
-            adminClient,
-            'capitulos',
-            'drive_file_id',
-            directComics.map((c) => c.id),
-            'saga_id',
-            directSagaRow.id,
-          );
+          if (!acervo.estaIncompleta(personagemFolder.id)) {
+            counts.removidos += await pruneMissingByKey(
+              adminClient,
+              'capitulos',
+              'drive_file_id',
+              directComics.map((c) => c.id),
+              'saga_id',
+              directSagaRow.id,
+            );
+          }
         }
 
         // Nível 3: Sagas / Arcos
@@ -470,8 +424,12 @@ Deno.serve(async (req) => {
         );
 
         for (const sagaFolder of sagaFolders) {
-          const { items: sagaItems, comics: rawComics } =
-              await listComicFilesRecursive(accessToken, sagaFolder.id);
+          const conteudo = await listComicFilesRecursive(
+            acervo,
+            sagaFolder.id,
+          );
+          if (!conteudo) continue;
+          const { items: sagaItems, comics: rawComics, completo } = conteudo;
           const capaId = findImageId(sagaItems, 'capa.');
 
           const ordemLeitura = parseChapterNumber(sagaFolder.name, 1);
@@ -529,19 +487,24 @@ Deno.serve(async (req) => {
             counts.capitulos += capRows.length;
           }
 
-          counts.removidos += await pruneMissingByKey(
-            adminClient,
-            'capitulos',
-            'drive_file_id',
-            cbzFiles.map((e) => e.item.id),
-            'saga_id',
-            sagaRow.id,
-          );
+          if (completo) {
+            counts.removidos += await pruneMissingByKey(
+              adminClient,
+              'capitulos',
+              'drive_file_id',
+              cbzFiles.map((e) => e.item.id),
+              'saga_id',
+              sagaRow.id,
+            );
+          }
         }
 
         const activeSagaFolders = [
           ...sagaFolders.map((f) => f.id),
-          ...(directComics.length > 0 ? [personagemFolder.id] : []),
+          ...(directComics.length > 0 ||
+              acervo.estaIncompleta(personagemFolder.id)
+            ? [personagemFolder.id]
+            : []),
         ];
         counts.removidos += await pruneMissingByKey(
           adminClient,
@@ -570,9 +533,11 @@ Deno.serve(async (req) => {
       editoraFolders.map((f) => f.id),
     );
 
-    return new Response(JSON.stringify({ ok: true, counts }), {
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
+    const { atalhosSemAcesso } = acervo;
+    return new Response(
+      JSON.stringify({ ok: true, counts, atalhosSemAcesso }),
+      { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+    );
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return new Response(JSON.stringify({ error: message }), {
