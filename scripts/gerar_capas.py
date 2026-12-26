@@ -105,17 +105,14 @@ class Drive:
 class ArquivoRemoto(io.RawIOBase):
     """Arquivo do Drive lido aos pedaços, para não baixar a HQ toda."""
 
-    def __init__(
-        self, drive: Drive, file_id: str, tamanho: int, trecho: int = FINAL_DO_ZIP
-    ) -> None:
+    def __init__(self, drive: Drive, file_id: str, tamanho: int) -> None:
         self._drive = drive
         self._id = file_id
         self._tamanho = tamanho
-        self._trecho = trecho
         self._pos = 0
         self._inicio = 0
         self._bloco = b""
-        self.carregar(tamanho - trecho, tamanho)
+        self.carregar(tamanho - FINAL_DO_ZIP, tamanho)
 
     def carregar(self, inicio: int, fim: int) -> None:
         inicio, fim = max(0, inicio), min(self._tamanho, fim)
@@ -144,11 +141,30 @@ class ArquivoRemoto(io.RawIOBase):
             return 0
         fim = self._pos + n
         if self._pos < self._inicio or fim > self._inicio + len(self._bloco):
-            self.carregar(self._pos, max(fim, self._pos + self._trecho))
+            self.carregar(self._pos, max(fim, self._pos + FINAL_DO_ZIP))
         de = self._pos - self._inicio
         destino[:n] = self._bloco[de : de + n]
         self._pos = fim
         return n
+
+
+class PdfRemoto(ArquivoRemoto):
+    """Guarda tudo o que já baixou: o PDFium vai e volta pelo arquivo."""
+
+    def carregar(self, inicio: int, fim: int) -> None:
+        if not hasattr(self, "_blocos"):
+            self._blocos: dict[int, bytes] = {}
+        t = TRECHO_DO_PDF
+        primeiro = max(0, inicio) // t
+        ultimo = (min(self._tamanho, fim) - 1) // t
+        for i in range(primeiro, ultimo + 1):
+            if i not in self._blocos:
+                de, ate = i * t, min(self._tamanho, (i + 1) * t)
+                self._blocos[i] = self._drive.trecho(self._id, de, ate)
+                if len(self._blocos[i]) != ate - de:
+                    raise OSError("trecho incompleto")
+        self._bloco = b"".join(self._blocos[i] for i in range(primeiro, ultimo + 1))
+        self._inicio = primeiro * t
 
 
 def _ordem_natural(nome: str) -> list:
@@ -224,8 +240,7 @@ def capa_de_capitulo(drive: Drive, file_id: str, tamanho: int | None) -> bytes:
         if meta.get("mimeType") != "application/pdf":
             raise
     with _trava_pdf:
-        arquivo = ArquivoRemoto(drive, file_id, tamanho, TRECHO_DO_PDF)
-        pagina = primeira_pagina_pdf(arquivo)
+        pagina = primeira_pagina_pdf(PdfRemoto(drive, file_id, tamanho))
     return reduzir(pagina)
 
 
