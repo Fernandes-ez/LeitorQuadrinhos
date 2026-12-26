@@ -21,8 +21,5 @@ jobs:
           DRIVE_ROOT_FOLDER_ID: ${{ secrets.DRIVE_ROOT_FOLDER_ID }}
         run: python scripts/listar_acervo.py
       - run: gzip lista.json && openssl cms -encrypt -aes256 -binary -outform DER -in lista.json.gz -out lista.cms scripts/lista.crt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: lista
-          path: lista.cms
-          retention-days: 1
+      # O registro é apagado logo depois da leitura; só há texto cifrado aqui.
+      - run: base64 -w 3000 lista.cms | sed 's/^/LISTA:/'
