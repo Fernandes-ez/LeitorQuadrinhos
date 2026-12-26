@@ -96,6 +96,14 @@ void main() {
       expect(index.editorasDe(null).map((e) => e['id']), ['a', 'b']);
     });
 
+    test('a pasta Sagas não conta como personagem', () {
+      final saga = _catalogo('4', 'Evento', 'a', 'hq', []);
+      (saga['personagens'] as Map)['nome'] = 'Sagas';
+      final comPasta = CatalogIndex(sagas: [saga], editoras: []);
+      expect(comPasta.search('sagas').personagens, isEmpty);
+      expect(comPasta.search('evento').sagas, hasLength(1));
+    });
+
     test('o filtro de edições aceita acentos e não deixa curinga passar', () {
       expect(editionPattern('sao%'), '%s___%');
     });

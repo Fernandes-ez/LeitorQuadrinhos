@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../shared/text_utils.dart';
 import '../../../shared/widgets/features_onboarding_sheet.dart';
 import '../../../shared/widgets/user_avatar.dart';
 import '../../admin/presentation/admin_page.dart';
@@ -170,7 +171,9 @@ class _ProfilePageState extends State<ProfilePage> {
       final saga = cap?['sagas'] as Map<String, dynamic>?;
       final pers = saga?['personagens'] as Map<String, dynamic>?;
       final persNome = pers?['nome'] as String?;
-      if (persNome != null && persNome.isNotEmpty) {
+      if (persNome != null &&
+          persNome.isNotEmpty &&
+          !isSagaCollection(pers)) {
         personagemCounts[persNome] = (personagemCounts[persNome] ?? 0) + 1;
       }
       final ed = pers?['editoras'] as Map<String, dynamic>?;

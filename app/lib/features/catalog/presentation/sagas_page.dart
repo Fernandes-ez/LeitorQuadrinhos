@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../shared/text_utils.dart';
 import '../../../shared/widgets/smart_cover.dart';
 import 'saga_detail_page.dart';
 
@@ -48,7 +49,9 @@ class _SagasPageState extends State<SagasPage> {
 
   @override
   Widget build(BuildContext context) {
-    final nome = (widget.personagem['nome'] as String?) ?? 'Personagem';
+    final nome = isSagaCollection(widget.personagem)
+        ? 'Sagas e eventos'
+        : (widget.personagem['nome'] as String?) ?? 'Personagem';
 
     return Scaffold(
       appBar: AppBar(title: Text(nome)),

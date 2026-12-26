@@ -39,7 +39,8 @@ class CatalogIndex {
         if ((porEditora[e['id']] ?? 0) > 0)
           {...e, 'total': porEditora[e['id']]},
     ];
-    personagens = porPersonagem.values.toList();
+    personagens =
+        porPersonagem.values.where((p) => !isSagaCollection(p)).toList();
     assuntos =
         (tags.entries.toList()..sort((a, b) => b.value.compareTo(a.value)))
             .take(12)

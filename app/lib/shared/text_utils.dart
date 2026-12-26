@@ -11,6 +11,11 @@ const _accents = {
 String foldText(String text) =>
     text.toLowerCase().split('').map((c) => _accents[c] ?? c).join();
 
+/// A pasta "Sagas" de uma editora ocupa o lugar de um personagem, mas reúne
+/// sagas e eventos de vários.
+bool isSagaCollection(Map<dynamic, dynamic>? personagem) =>
+    foldText((personagem?['nome'] as String?) ?? '').trim() == 'sagas';
+
 /// "hoje", "ontem", o dia da semana ou a data, para [iso].
 String relativeDay(String? iso, {DateTime? now}) {
   final date = DateTime.tryParse(iso ?? '')?.toLocal();
