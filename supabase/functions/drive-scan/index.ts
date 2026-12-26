@@ -47,6 +47,16 @@ function isComicFile(item: DriveItem): boolean {
   return COMIC_EXTENSIONS.some((ext) => lower.endsWith(ext));
 }
 
+/** O app não abre RAR: o .cbr espera virar .cbz para entrar no catálogo. */
+function aguardaConversao(item: DriveItem): boolean {
+  return item.name.toLowerCase().endsWith('.cbr');
+}
+
+/** Só há arquivos à espera de conversão: a saga apareceria vazia. */
+function soAguardando(items: DriveItem[]): boolean {
+  return items.length > 0 && items.every(aguardaConversao);
+}
+
 function stripComicExtension(filename: string): string {
   return filename.replace(/\.(cbz|cbr|pdf|zip)$/i, '');
 }
@@ -227,6 +237,7 @@ async function varrerEditora(
       );
       if (!conteudo) return;
       const { items: mangaItems, comics: rawComics, completo } = conteudo;
+      if (soAguardando(rawComics.map((c) => c.item))) return;
       const capaId =
         findImageId(mangaItems, 'capa.') ??
         findImageId(mangaItems, 'icone.');
@@ -257,7 +268,8 @@ async function varrerEditora(
 
       const hasSubfolders = cbzFiles.some((c) => c.subLabel.length > 0);
       if (cbzFiles.length > 0) {
-        const capRows = cbzFiles.map((entry, idx) => {
+        const capRows = cbzFiles.flatMap((entry, idx) => {
+          if (aguardaConversao(entry.item)) return [];
           const baseTitle = stripComicExtension(entry.item.name);
           const titulo = entry.subLabel
             ? `${entry.subLabel} • ${baseTitle}`
@@ -347,7 +359,7 @@ async function varrerEditora(
         a.name.localeCompare(b.name, undefined, { numeric: true })
       );
 
-    if (directComics.length > 0) {
+    if (directComics.length > 0 && !soAguardando(directComics)) {
       const { data: directSagaRow, error: dsErr } = await adminClient
         .from('sagas')
         .upsert(
@@ -365,13 +377,16 @@ async function varrerEditora(
       if (dsErr) throw dsErr;
       counts.sagas++;
 
-      const capRows = directComics.map((cbz, idx) => ({
-        saga_id: directSagaRow.id,
-        drive_file_id: cbz.id,
-        numero: parseChapterNumber(cbz.name, idx + 1),
-        titulo: stripComicExtension(cbz.name),
-        tamanho_bytes: cbz.size ? Number(cbz.size) : null,
-      }));
+      const capRows = directComics.flatMap((cbz, idx) => {
+        if (aguardaConversao(cbz)) return [];
+        return [{
+          saga_id: directSagaRow.id,
+          drive_file_id: cbz.id,
+          numero: parseChapterNumber(cbz.name, idx + 1),
+          titulo: stripComicExtension(cbz.name),
+          tamanho_bytes: cbz.size ? Number(cbz.size) : null,
+        }];
+      });
 
       const { error: capErr } = await adminClient
         .from('capitulos')
@@ -403,6 +418,7 @@ async function varrerEditora(
       );
       if (!conteudo) return;
       const { items: sagaItems, comics: rawComics, completo } = conteudo;
+      if (soAguardando(rawComics.map((c) => c.item))) return;
       const capaId = findImageId(sagaItems, 'capa.');
 
       const ordemLeitura = parseChapterNumber(sagaFolder.name, 1);
@@ -433,7 +449,8 @@ async function varrerEditora(
 
       const hasSubfolders = cbzFiles.some((c) => c.subLabel.length > 0);
       if (cbzFiles.length > 0) {
-        const capRows = cbzFiles.map((entry, idx) => {
+        const capRows = cbzFiles.flatMap((entry, idx) => {
+          if (aguardaConversao(entry.item)) return [];
           const baseTitle = stripComicExtension(entry.item.name);
           const titulo = entry.subLabel
             ? `${entry.subLabel} • ${baseTitle}`

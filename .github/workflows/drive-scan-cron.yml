@@ -4,14 +4,9 @@ on:
   schedule:
     - cron: '0 * * * *'
   workflow_dispatch:
-    inputs:
-      dry_run:
-        description: 'Simular conversão sem alterar o Drive'
-        type: boolean
-        default: false
 
 concurrency:
-  group: drive-scan-cron
+  group: drive-scan
   cancel-in-progress: false
 
 jobs:
@@ -26,29 +21,10 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Instalar extratores (7z / unrar) e dependências Python
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y p7zip-full p7zip-rar unrar || sudo apt-get install -y p7zip-full unrar
-          python -m pip install --upgrade pip
-          pip install google-api-python-client google-auth
-
-      - name: Validar sintaxe dos scripts Python
-        run: python -m py_compile scripts/*.py
-
-      - name: Converter quadrinhos (.cbr/.rar/.cb7/.7z) para .cbz no Drive
-        env:
-          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
-          DRIVE_ROOT_FOLDER_ID: ${{ secrets.DRIVE_ROOT_FOLDER_ID }}
-        run: |
-          FLAGS="--skip-if-unconfigured"
-          if [ "${{ inputs.dry_run }}" = "true" ]; then
-            FLAGS="$FLAGS --dry-run"
-          fi
-          python scripts/drive_convert_comics.py $FLAGS
+      - name: Instalar dependências Python
+        run: pip install google-api-python-client google-auth
 
       - name: Chamar Edge Function drive-scan
-        if: always()
         env:
           DRIVE_SCAN_CRON_SECRET: ${{ secrets.DRIVE_SCAN_CRON_SECRET }}
         run: |
