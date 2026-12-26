@@ -263,6 +263,20 @@ Deno.serve(async (req) => {
       );
     }
 
+    // Miniatura pronta: evita abrir o arquivo no Drive e pesa bem menos.
+    const { data: miniatura } = await auth.adminClient.storage
+      .from('capas')
+      .download(`${fileId}.webp`);
+    if (miniatura) {
+      return new Response(miniatura, {
+        headers: {
+          ...corsHeaders,
+          'Content-Type': 'image/webp',
+          'Cache-Control': 'private, max-age=2592000',
+        },
+      });
+    }
+
     const accessToken = await getGoogleAccessToken(getServiceAccount());
     const prefixRes = await fetchDriveRange(
       accessToken,

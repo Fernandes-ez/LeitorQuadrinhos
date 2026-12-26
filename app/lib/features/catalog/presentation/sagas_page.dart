@@ -33,7 +33,8 @@ class _SagasPageState extends State<SagasPage> {
         .select('*, capitulos(drive_file_id)')
         .eq('personagem_id', widget.personagem['id'] as String)
         .order('ordem_leitura', ascending: true)
-        .order('titulo', ascending: true);
+        .order('titulo', ascending: true)
+        .order('numero', referencedTable: 'capitulos', ascending: true);
     return (rows as List<dynamic>)
         .map((e) => Map<String, dynamic>.from(e as Map))
         .toList();

@@ -22,7 +22,7 @@ jobs:
           python-version: '3.12'
 
       - name: Instalar dependências Python
-        run: pip install google-api-python-client google-auth
+        run: pip install google-api-python-client google-auth requests Pillow
 
       - name: Chamar Edge Function drive-scan
         env:
@@ -42,6 +42,14 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: python scripts/sync_comicinfo.py --skip-if-unconfigured
+
+      - name: Gerar miniaturas das capas novas
+        if: ${{ !cancelled() }}
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python scripts/gerar_capas.py --skip-if-unconfigured
 
       - name: Registrar alerta em caso de falha
         if: failure()
