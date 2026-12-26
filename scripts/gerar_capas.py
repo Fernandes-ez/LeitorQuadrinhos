@@ -23,7 +23,7 @@ import pypdfium2 as pdfium
 import requests
 from google.auth.transport.requests import Request
 from google.oauth2 import service_account
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
@@ -41,6 +41,13 @@ PAGINA = 1000
 FINAL_DO_ZIP = 128 * 1024
 TRECHO_DO_PDF = 1024 * 1024
 MAX_IMAGEM = 60 * 1024 * 1024
+# O arquivo é que está com problema: repetir sem trocá-lo não adianta.
+ERROS_DO_ARQUIVO = (
+    zipfile.BadZipFile,
+    UnidentifiedImageError,
+    pdfium.PdfiumError,
+    ValueError,
+)
 
 _local = threading.local()
 # O PDFium não aceita uso por várias threads ao mesmo tempo.
@@ -251,6 +258,14 @@ def capa_de_imagem(drive: Drive, file_id: str) -> bytes:
     return reduzir(drive.trecho(file_id, 0, tamanho))
 
 
+def marca(file_id: str, tamanho: int | None) -> str:
+    """Nome que registra que o arquivo não deu capa.
+
+    Leva o tamanho: se o arquivo for trocado, a marca deixa de valer.
+    """
+    return f"{file_id}.falhou-{tamanho or 0}"
+
+
 class Supabase:
     def __init__(self, url: str, chave: str) -> None:
         self._url = url.rstrip("/")
@@ -277,7 +292,10 @@ class Supabase:
                 return todas
 
     def capas(self) -> dict[str, int]:
-        """Tamanho em bytes de cada miniatura guardada, pelo ID do Drive."""
+        """Tamanho em bytes de cada objeto do bucket, pelo nome sem `.webp`.
+
+        Além das miniaturas, há as marcas de arquivos sem capa (ver `marca`).
+        """
         prontas: dict[str, int] = {}
         inicio = 0
         while True:
@@ -377,11 +395,20 @@ def main() -> int:
         return 0
     prontas = supa.capas()
 
-    sobrando = [x for x in prontas if x not in querem]
+    marcas = {marca(x, tamanho) for x, (_, tamanho) in querem.items()}
+    sobrando = [x for x in prontas if x not in querem and x not in marcas]
     supa.apagar(sobrando)
-    guardado = sum(t for x, t in prontas.items() if x in querem)
-    faltam = [x for x in querem if x not in prontas]
-    print(f"Capas: {len(querem)} no catálogo, {len(faltam)} a gerar, {len(sobrando)} apagadas.")
+    guardado = sum(prontas.values()) - sum(prontas[x] for x in sobrando)
+    faltam = [
+        x
+        for x, (_, tamanho) in querem.items()
+        if x not in prontas and marca(x, tamanho) not in prontas
+    ]
+    sem_capa = sum(m in prontas for m in marcas)
+    print(
+        f"Capas: {len(querem)} no catálogo, {len(faltam)} a gerar, "
+        f"{sem_capa} sem capa possível, {len(sobrando)} apagadas."
+    )
     if not faltam:
         return 0
 
@@ -410,7 +437,7 @@ def main() -> int:
             guardado += len(dados)
         return True
 
-    geradas = falhas = adiadas = 0
+    geradas = falhas = passageiras = adiadas = 0
     with ThreadPoolExecutor(args.paralelo) as pool:
         tarefas = {pool.submit(gerar, x): x for x in faltam}
         for tarefa in as_completed(tarefas):
@@ -423,8 +450,15 @@ def main() -> int:
                     adiadas += 1
             except Exception as exc:  # noqa: BLE001 - uma capa ruim não para as outras
                 falhas += 1
+                file_id = tarefas[tarefa]
                 status = getattr(getattr(exc, "response", None), "status_code", "")
-                print(f"[FALHA] {tarefas[tarefa]}: {type(exc).__name__} {status}")
+                print(f"[FALHA] {file_id}: {type(exc).__name__} {status}")
+                if isinstance(exc, ERROS_DO_ARQUIVO) and not isinstance(
+                    exc, requests.RequestException
+                ):
+                    supa.enviar(marca(file_id, querem[file_id][1]), b"-")
+                else:
+                    passageiras += 1
 
     print(
         f"{geradas} geradas, {falhas} falhas, {adiadas} para a próxima vez; "
@@ -433,7 +467,7 @@ def main() -> int:
     if guardado >= limite:
         print(f"[AVISO] Limite de {args.max_mb} MB atingido.")
     # Nada deu certo em um lote grande: o problema não são os arquivos.
-    return 1 if geradas == 0 and falhas > 20 else 0
+    return 1 if geradas == 0 and passageiras > 20 else 0
 
 
 if __name__ == "__main__":
