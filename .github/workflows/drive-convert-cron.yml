@@ -3,7 +3,7 @@ name: Converter CBR do Google Drive (Cron)
 
 on:
   schedule:
-    - cron: '20 * * * *'
+    - cron: '20 */6 * * *' # a cada 6 h, para poupar minutos do GitHub Actions
   workflow_dispatch:
     inputs:
       dry_run:
