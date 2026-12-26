@@ -174,3 +174,21 @@ Deno.test('leitura que falha no meio não altera o catálogo', async () => {
   assertEquals(erro, 'Drive falhou em nova');
   assertEquals(banco.chaves('sagas', 'drive_folder_id'), ['s']);
 });
+
+Deno.test('corrige o nome sem perder a saga nem a ordem de leitura', async () => {
+  const banco = new Banco({});
+  const saga = (name: string) =>
+    drive({
+      ed: [pasta('p')],
+      p: [{ ...pasta('s'), name }],
+      s: [arquivo('c', '1.cbz')],
+    });
+  await varrer(banco, saga('antigo'));
+  banco.tabelas.sagas[0].id = 'com-favorito';
+  const counts = await varrer(banco, saga('16 - Batman_ Morte em Família'));
+  const { id, titulo, ordem_leitura } = banco.tabelas.sagas[0];
+  assertEquals(
+    [id, titulo, ordem_leitura, counts.removidos],
+    ['com-favorito', 'Batman: Morte em Família', 16, 0],
+  );
+});

@@ -1,4 +1,5 @@
 import { Acervo, type DriveItem, FOLDER_MIME } from '../_shared/acervo.ts';
+import { nomeDaSaga, nomeDoPersonagem } from '../_shared/nomes.ts';
 import { emParalelo } from '../_shared/paralelo.ts';
 import { type Contagem, contagemZerada } from '../_shared/partes.ts';
 
@@ -177,6 +178,7 @@ async function lerSaga(
   pasta: DriveItem,
   personagemKey: string,
   capas: string[],
+  titulo: string,
 ): Promise<SagaNoDrive | null> {
   const conteudo = await listComicFilesRecursive(acervo, pasta.id);
   if (!conteudo) return null;
@@ -187,7 +189,7 @@ async function lerSaga(
   return {
     personagemKey,
     drive_folder_id: pasta.id,
-    titulo: pasta.name,
+    titulo,
     capa_drive_id: capa,
     ordem_leitura: parseChapterNumber(pasta.name, 1),
     capitulos: emCapitulos(comics),
@@ -204,7 +206,13 @@ async function lerMangas(
 ): Promise<EditoraNoDrive> {
   const sagas: SagaNoDrive[] = [];
   await emParalelo(pastas, PASTAS_JUNTAS, async (pasta) => {
-    const saga = await lerSaga(acervo, pasta, editora.id, ['capa.', 'icone.']);
+    const saga = await lerSaga(
+      acervo,
+      pasta,
+      editora.id,
+      ['capa.', 'icone.'],
+      pasta.name,
+    );
     if (saga) sagas.push(saga);
   });
   return {
@@ -225,13 +233,14 @@ async function lerHqs(
 ): Promise<EditoraNoDrive> {
   const personagens: PersonagemNoDrive[] = [];
   const sagas: SagaNoDrive[] = [];
-  const pastasDeSaga: { pasta: DriveItem; personagemKey: string }[] = [];
+  const pastasDeSaga: { pasta: DriveItem; personagem: DriveItem }[] = [];
 
   await emParalelo(pastas, PASTAS_JUNTAS, async (pasta) => {
     const items = await acervo.listar(pasta.id);
     if (!items) return;
     const icone = findImageId(items, 'icone.');
     const incompleta = acervo.estaIncompleta(pasta.id);
+    const nome = nomeDoPersonagem(pasta.name);
     const soltos = items.filter(isComicFile);
     const subpastas = items.filter((i) => i.mimeType === FOLDER_MIME);
 
@@ -239,7 +248,7 @@ async function lerHqs(
       sagas.push({
         personagemKey: pasta.id,
         drive_folder_id: pasta.id,
-        titulo: pasta.name,
+        titulo: nome,
         capa_drive_id: icone,
         capitulos: emCapitulos(
           soltos.map((item) => ({ item, relativePath: item.name, subLabel: '' })),
@@ -248,11 +257,11 @@ async function lerHqs(
       });
     }
     for (const sub of subpastas) {
-      pastasDeSaga.push({ pasta: sub, personagemKey: pasta.id });
+      pastasDeSaga.push({ pasta: sub, personagem: pasta });
     }
     personagens.push({
       drive_folder_id: pasta.id,
-      nome: pasta.name,
+      nome,
       icone_drive_id: icone,
       sagasAtivas: [
         ...subpastas.map((s) => s.id),
@@ -262,7 +271,13 @@ async function lerHqs(
   });
 
   await emParalelo(pastasDeSaga, PASTAS_JUNTAS, async (s) => {
-    const saga = await lerSaga(acervo, s.pasta, s.personagemKey, ['capa.']);
+    const saga = await lerSaga(
+      acervo,
+      s.pasta,
+      s.personagem.id,
+      ['capa.'],
+      nomeDaSaga(s.pasta.name, s.personagem.name),
+    );
     if (saga) sagas.push(saga);
   });
   return { personagens, personagensAtivos: pastas.map((p) => p.id), sagas };
