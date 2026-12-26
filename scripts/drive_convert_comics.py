@@ -166,6 +166,14 @@ def remove_original(service, file_id: str, parent_id: str, permanent: bool) -> s
         raise
 
 
+def rotulo(rel: str, file_id: str) -> str:
+    """Como o arquivo aparece no log: no GitHub Actions, só o ID do Drive.
+
+    Os registros do Actions ficam visíveis a todos se o repositório for público.
+    """
+    return f"arquivo {file_id}" if os.environ.get("GITHUB_ACTIONS") else rel
+
+
 def is_convertible(name: str) -> bool:
     return name.lower().endswith(CONVERTIBLE_EXTS)
 
@@ -212,33 +220,34 @@ def process_folder(
         if not is_convertible(name):
             continue
 
+        label = rotulo(rel, item["id"])
         stem = Path(name).stem
         if stem.lower() in existing_cbz_stems:
-            print(f"[PULADO] Já existe .cbz para: {rel}")
+            print(f"[PULADO] Já existe .cbz para: {label}")
             stats["skipped"] += 1
             continue
 
         if dry_run:
-            print(f"[DRY-RUN] Converteria: {rel} -> {stem}.cbz")
+            print(f"[DRY-RUN] Converteria: {label} -> .cbz")
             stats["converted"] += 1
             continue
 
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 tmp_dir = Path(tmp)
-                src_path = tmp_dir / name
+                src_path = tmp_dir / f"original{Path(name).suffix}"
                 cbz_path = tmp_dir / f"{stem}.cbz"
 
-                print(f"[BAIXANDO] {rel}")
+                print(f"[BAIXANDO] {label}")
                 download_file(service, item["id"], src_path)
 
                 pages = convert_archive_to_cbz(src_path, cbz_path, extractor)
                 if pages == 0:
-                    print(f"[AVISO] Nenhuma imagem encontrada em {rel}; mantendo original.")
+                    print(f"[AVISO] Nenhuma imagem encontrada em {label}; mantendo original.")
                     stats["skipped"] += 1
                     continue
 
-                print(f"[ENVIANDO] {stem}.cbz ({pages} páginas)")
+                print(f"[ENVIANDO] {label} ({pages} páginas)")
                 replaced_in_place = False
                 try:
                     uploaded = upload_cbz(service, folder_id, cbz_path)
@@ -259,14 +268,14 @@ def process_folder(
                         raise
 
                 if replaced_in_place:
-                    print(f"[OK] {rel} -> {stem}.cbz (substituído in-place)")
+                    print(f"[OK] {label} -> .cbz (substituído in-place)")
                 elif not keep_original:
                     action = remove_original(
                         service, item["id"], folder_id, permanent=permanent_delete
                     )
-                    print(f"[OK] {rel} -> {stem}.cbz (original {action})")
+                    print(f"[OK] {label} -> .cbz (original {action})")
                 else:
-                    print(f"[OK] {rel} -> {stem}.cbz (original mantido)")
+                    print(f"[OK] {label} -> .cbz (original mantido)")
 
                 existing_cbz_stems.add(stem.lower())
                 stats["converted"] += 1
@@ -276,14 +285,14 @@ def process_folder(
             reason = exc._get_reason() if hasattr(exc, "_get_reason") else str(exc)
             if exc.resp.status in (403, 404):
                 print(
-                    f"[ERRO PERMISSÃO] {rel}: HTTP {exc.resp.status} ({reason}). "
+                    f"[ERRO PERMISSÃO] {label}: HTTP {exc.resp.status} ({reason}). "
                     "Verifique se a Service Account tem permissão de Editor na pasta raiz do Drive."
                 )
             else:
-                print(f"[ERRO DRIVE] {rel}: {exc}")
+                print(f"[ERRO DRIVE] {label}: {exc}")
         except Exception as exc:  # noqa: BLE001
             stats["errors"] += 1
-            print(f"[ERRO] {rel}: {exc}")
+            print(f"[ERRO] {label}: {exc}")
 
     return stats
 

@@ -25,7 +25,7 @@ SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-from drive_convert_comics import DRIVE_SCOPES  # noqa: E402
+from drive_convert_comics import DRIVE_SCOPES, rotulo  # noqa: E402
 
 
 def _normalize_secret(raw: str, json_field: str) -> str:
@@ -248,7 +248,7 @@ def main() -> int:
                 body=patch,
             )
             updated += 1
-            print(f"[OK] Metadados preenchidos: {saga.get('titulo')}")
+            print(f"[OK] Metadados preenchidos: {rotulo(str(saga.get('titulo')), saga['id'])}")
 
     print(f"ComicInfo.xml: {updated} saga(s) atualizada(s).")
     return 0

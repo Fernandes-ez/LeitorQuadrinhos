@@ -28,11 +28,12 @@ jobs:
         env:
           DRIVE_SCAN_CRON_SECRET: ${{ secrets.DRIVE_SCAN_CRON_SECRET }}
         run: |
-          curl --fail-with-body -sS -X POST \
+          curl --fail-with-body -sS -o resposta.json -X POST \
             "https://rawqqjuzkepqlefryhde.supabase.co/functions/v1/drive-scan" \
             -H "x-cron-secret: $DRIVE_SCAN_CRON_SECRET" \
             -H "Content-Type: application/json" \
-            -d '{}'
+            -d '{}' || { cat resposta.json; exit 1; }
+          jq -c '{ok, counts, atalhosSemAcesso: (.atalhosSemAcesso | length)}' resposta.json
 
       - name: Extrair metadados de ComicInfo.xml
         if: success()
