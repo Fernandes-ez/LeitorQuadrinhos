@@ -19,6 +19,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
+import pypdfium2 as pdfium
 import requests
 from google.auth.transport.requests import Request
 from google.oauth2 import service_account
@@ -38,9 +39,12 @@ IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".gif")
 DRIVE_FILES = "https://www.googleapis.com/drive/v3/files"
 PAGINA = 1000
 FINAL_DO_ZIP = 128 * 1024
+TRECHO_DO_PDF = 1024 * 1024
 MAX_IMAGEM = 60 * 1024 * 1024
 
 _local = threading.local()
+# O PDFium não aceita uso por várias threads ao mesmo tempo.
+_trava_pdf = threading.Lock()
 
 
 def _sessao() -> requests.Session:
@@ -99,16 +103,19 @@ class Drive:
 
 
 class ArquivoRemoto(io.RawIOBase):
-    """Arquivo do Drive lido aos pedaços, para o zipfile não baixar a HQ toda."""
+    """Arquivo do Drive lido aos pedaços, para não baixar a HQ toda."""
 
-    def __init__(self, drive: Drive, file_id: str, tamanho: int) -> None:
+    def __init__(
+        self, drive: Drive, file_id: str, tamanho: int, trecho: int = FINAL_DO_ZIP
+    ) -> None:
         self._drive = drive
         self._id = file_id
         self._tamanho = tamanho
+        self._trecho = trecho
         self._pos = 0
         self._inicio = 0
         self._bloco = b""
-        self.carregar(tamanho - FINAL_DO_ZIP, tamanho)
+        self.carregar(tamanho - trecho, tamanho)
 
     def carregar(self, inicio: int, fim: int) -> None:
         inicio, fim = max(0, inicio), min(self._tamanho, fim)
@@ -137,7 +144,7 @@ class ArquivoRemoto(io.RawIOBase):
             return 0
         fim = self._pos + n
         if self._pos < self._inicio or fim > self._inicio + len(self._bloco):
-            self.carregar(self._pos, max(fim, self._pos + FINAL_DO_ZIP))
+            self.carregar(self._pos, max(fim, self._pos + self._trecho))
         de = self._pos - self._inicio
         destino[:n] = self._bloco[de : de + n]
         self._pos = fim
@@ -190,6 +197,18 @@ def reduzir(dados: bytes) -> bytes:
     return saida.getvalue()
 
 
+def primeira_pagina_pdf(arquivo: ArquivoRemoto) -> bytes:
+    pdf = pdfium.PdfDocument(arquivo)
+    try:
+        pagina = pdf[0]
+        escala = LARGURA * 2 / pagina.get_width()
+        saida = io.BytesIO()
+        pagina.render(scale=escala).to_pil().convert("RGB").save(saida, "PNG")
+        return saida.getvalue()
+    finally:
+        pdf.close()
+
+
 def capa_de_capitulo(drive: Drive, file_id: str, tamanho: int | None) -> bytes:
     meta = None
     if not tamanho:
@@ -198,11 +217,16 @@ def capa_de_capitulo(drive: Drive, file_id: str, tamanho: int | None) -> bytes:
     try:
         return reduzir(primeira_pagina(ArquivoRemoto(drive, file_id, tamanho)))
     except Exception:
-        # PDF ou ZIP fora do padrão: usa a prévia que o próprio Drive gera.
-        link = (meta or drive.metadados(file_id)).get("thumbnailLink")
-        if not link:
+        # PDF ou ZIP fora do padrão: usa a prévia do próprio Drive, se houver.
+        meta = meta or drive.metadados(file_id)
+        if link := meta.get("thumbnailLink"):
+            return reduzir(drive.miniatura(link))
+        if meta.get("mimeType") != "application/pdf":
             raise
-        return reduzir(drive.miniatura(link))
+    with _trava_pdf:
+        arquivo = ArquivoRemoto(drive, file_id, tamanho, TRECHO_DO_PDF)
+        pagina = primeira_pagina_pdf(arquivo)
+    return reduzir(pagina)
 
 
 def capa_de_imagem(drive: Drive, file_id: str) -> bytes:

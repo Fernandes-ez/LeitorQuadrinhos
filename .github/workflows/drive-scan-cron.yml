@@ -22,7 +22,7 @@ jobs:
           python-version: '3.12'
 
       - name: Instalar dependências Python
-        run: pip install google-api-python-client google-auth requests Pillow
+        run: pip install google-api-python-client google-auth requests Pillow pypdfium2
 
       - name: Chamar Edge Function drive-scan
         env:
