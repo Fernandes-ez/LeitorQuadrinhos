@@ -61,10 +61,14 @@ class Banco {
 }
 
 const pasta = (id: string): DriveItem => ({ id, name: id, mimeType: FOLDER_MIME });
-const arquivo = (id: string, name: string): DriveItem => ({
+const arquivo = (
+  id: string,
+  name: string,
+  mimeType = 'application/zip',
+): DriveItem => ({
   id,
   name,
-  mimeType: 'application/zip',
+  mimeType,
   size: '10',
 });
 
@@ -122,6 +126,70 @@ Deno.test('CBR não convertido não entra, mas o que já estava fica', async () 
   );
   assertEquals(banco.chaves('capitulos', 'drive_file_id'), ['c1', 'c3']);
   assertEquals(banco.chaves('sagas', 'drive_folder_id'), ['s']);
+});
+
+Deno.test('sem extensão, ou com ela errada, vale o tipo do Drive', async () => {
+  const banco = new Banco({});
+  const pdf = 'application/pdf';
+  const rar = 'application/x-rar';
+  await varrer(
+    banco,
+    drive({
+      ed: [pasta('p')],
+      p: [pasta('s'), pasta('so-rar')],
+      s: [
+        arquivo('c1', 'Desafio Infinito 1', pdf),
+        arquivo('c2', 'Capítulo 2.HU', pdf),
+        arquivo('c5', 'Capítulo 2.pdt', pdf),
+        arquivo('c3', '#03. Capítulo 885', pdf),
+        arquivo('c4', 'Capítulo 4.cbz', 'application/octet-stream'),
+        arquivo('r1', '#05. Capítulo 884', rar),
+        arquivo('r2', 'Capítulo 199.cbt', rar),
+        arquivo('x1', 'desktop.ini', 'application/octet-stream'),
+        arquivo('x2', 'capa', 'image/jpeg'),
+      ],
+      'so-rar': [arquivo('r3', '#18. Capítulo 885', rar)],
+    }),
+  );
+  const titulos = Object.fromEntries(
+    banco.tabelas.capitulos.map((c) => [c.drive_file_id, c.titulo]),
+  );
+  assertEquals(banco.chaves('capitulos', 'drive_file_id'), [
+    'c1',
+    'c2',
+    'c3',
+    'c4',
+    'c5',
+  ]);
+  assertEquals(
+    ['c1', 'c2', 'c5', 'c3', 'c4'].map((c) => titulos[c]),
+    [
+      'Desafio Infinito 1',
+      'Capítulo 2.HU',
+      'Capítulo 2',
+      '#03. Capítulo 885',
+      'Capítulo 4',
+    ],
+  );
+  assertEquals(banco.chaves('sagas', 'drive_folder_id'), ['s']);
+});
+
+Deno.test('edições soltas na editora formam uma saga com o nome dela', async () => {
+  const banco = new Banco({});
+  const p = [arquivo('c3', '1.cbz')];
+  await varrer(
+    banco,
+    drive({
+      ed: [arquivo('c1', 'The Boys - 1.pdf'), arquivo('c2', 'The Boys - 2.pdf'), pasta('p')],
+      p,
+    }),
+  );
+  assertEquals(banco.chaves('personagens', 'drive_folder_id'), ['ed', 'p']);
+  assertEquals(banco.chaves('sagas', 'drive_folder_id'), ['ed', 'p']);
+  assertEquals(banco.chaves('capitulos', 'drive_file_id'), ['c1', 'c2', 'c3']);
+
+  await varrer(banco, drive({ ed: [pasta('p')], p }));
+  assertEquals(banco.chaves('personagens', 'drive_folder_id'), ['p']);
 });
 
 Deno.test('remove o que saiu, preserva o que mudou de saga ou não abriu', async () => {

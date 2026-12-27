@@ -34,17 +34,35 @@ function findImageId(items: DriveItem[], prefix: string): string | null {
   return anyImage?.id ?? null;
 }
 
-const COMIC_EXTENSIONS = ['.cbz', '.cbr', '.pdf', '.zip'];
+const COMIC_EXTENSIONS = /\.(cbz|cbr|pdf|zip)$/i;
+
+// Muitos arquivos chegam ao Drive sem extensão, ou com ela errada (.pdt).
+// Nesses casos vale o tipo que o Drive reconheceu pelo conteúdo.
+const RAR_MIMES = new Set([
+  'application/x-rar',
+  'application/x-rar-compressed',
+  'application/vnd.rar',
+  'application/x-cbr',
+  'application/vnd.comicbook-rar',
+]);
+const COMIC_MIMES = new Set([
+  'application/pdf',
+  'application/zip',
+  'application/x-zip-compressed',
+  'application/x-cbz',
+  'application/vnd.comicbook+zip',
+  ...RAR_MIMES,
+]);
 
 function isComicFile(item: DriveItem): boolean {
   if (item.mimeType === FOLDER_MIME) return false;
-  const lower = item.name.toLowerCase();
-  return COMIC_EXTENSIONS.some((ext) => lower.endsWith(ext));
+  return COMIC_EXTENSIONS.test(item.name) || COMIC_MIMES.has(item.mimeType);
 }
 
-/** O app não abre RAR: o .cbr espera virar .cbz para entrar no catálogo. */
+/** O app não abre RAR: ele espera virar .cbz para entrar no catálogo. */
 function aguardaConversao(item: DriveItem): boolean {
-  return item.name.toLowerCase().endsWith('.cbr');
+  if (COMIC_EXTENSIONS.test(item.name)) return /\.cbr$/i.test(item.name);
+  return RAR_MIMES.has(item.mimeType);
 }
 
 /** Só há arquivos à espera de conversão: a saga apareceria vazia. */
@@ -53,7 +71,10 @@ function soAguardando(items: DriveItem[]): boolean {
 }
 
 function stripComicExtension(filename: string): string {
-  return filename.replace(/\.(cbz|cbr|pdf|zip)$/i, '');
+  // Também tira extensões digitadas errado (.pdt, .dpf). Em maiúsculas é parte
+  // do número da edição: "20.HU" e "20" são histórias diferentes.
+  return filename.replace(/\.(cbz|cbr|pdf|zip)$/i, '')
+    .replace(/\.[a-z]{3}$/, '');
 }
 
 interface ComicWithPath {
@@ -229,16 +250,20 @@ async function lerMangas(
 
 async function lerHqs(
   acervo: Acervo,
+  editora: DriveItem,
+  itensDaEditora: DriveItem[],
+  logoId: string | null,
   pastas: DriveItem[],
 ): Promise<EditoraNoDrive> {
   const personagens: PersonagemNoDrive[] = [];
   const sagas: SagaNoDrive[] = [];
   const pastasDeSaga: { pasta: DriveItem; personagem: DriveItem }[] = [];
 
-  await emParalelo(pastas, PASTAS_JUNTAS, async (pasta) => {
-    const items = await acervo.listar(pasta.id);
-    if (!items) return;
-    const icone = findImageId(items, 'icone.');
+  const lerPersonagem = (
+    pasta: DriveItem,
+    items: DriveItem[],
+    icone: string | null,
+  ) => {
     const incompleta = acervo.estaIncompleta(pasta.id);
     const nome = nomeDoPersonagem(pasta.name);
     const soltos = items.filter(isComicFile);
@@ -268,6 +293,18 @@ async function lerHqs(
         ...(soltos.length > 0 || incompleta ? [pasta.id] : []),
       ],
     });
+  };
+
+  // Edições soltas na editora (ex.: The Boys) formam uma saga com o nome dela.
+  const soltosDaEditora = itensDaEditora.filter(isComicFile);
+  const editoraFazPersonagem = soltosDaEditora.length > 0 ||
+    acervo.estaIncompleta(editora.id);
+  if (soltosDaEditora.length > 0) {
+    lerPersonagem(editora, soltosDaEditora, logoId);
+  }
+  await emParalelo(pastas, PASTAS_JUNTAS, async (pasta) => {
+    const items = await acervo.listar(pasta.id);
+    if (items) lerPersonagem(pasta, items, findImageId(items, 'icone.'));
   });
 
   await emParalelo(pastasDeSaga, PASTAS_JUNTAS, async (s) => {
@@ -280,7 +317,14 @@ async function lerHqs(
     );
     if (saga) sagas.push(saga);
   });
-  return { personagens, personagensAtivos: pastas.map((p) => p.id), sagas };
+  return {
+    personagens,
+    personagensAtivos: [
+      ...pastas.map((p) => p.id),
+      ...(editoraFazPersonagem ? [editora.id] : []),
+    ],
+    sagas,
+  };
 }
 
 // deno-lint-ignore no-explicit-any
@@ -414,7 +458,7 @@ export async function varrerEditora(
   const pastas = itens.filter((i) => i.mimeType === FOLDER_MIME);
   const drive = manga
     ? await lerMangas(acervo, pastaEditora, logoId, pastas)
-    : await lerHqs(acervo, pastas);
+    : await lerHqs(acervo, pastaEditora, itens, logoId, pastas);
 
   // Personagens
   const personagensAntes = await carregar(
