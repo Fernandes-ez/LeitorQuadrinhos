@@ -41,3 +41,37 @@ String relativeDay(String? iso, {DateTime? now}) {
 /// "1 saga", "3 sagas".
 String countLabel(int n, String one, String many) =>
     '$n ${n == 1 ? one : many}';
+
+/// "48 MB", "1,2 GB".
+String sizeLabel(num bytes) {
+  final mb = bytes / (1024 * 1024);
+  if (mb >= 1024) {
+    return '${(mb / 1024).toStringAsFixed(1).replaceAll('.', ',')} GB';
+  }
+  return mb >= 1 ? '${mb.round()} MB' : 'menos de 1 MB';
+}
+
+/// "agora", "há 12 min", "há 2 h", "ontem" ou a data, para [iso].
+String relativeTime(String? iso, {DateTime? now}) {
+  final date = DateTime.tryParse(iso ?? '')?.toLocal();
+  if (date == null) return '';
+  final diff = (now ?? DateTime.now()).difference(date);
+  final day = relativeDay(iso, now: now);
+  if (day != 'hoje') return day;
+  if (diff.inMinutes < 1) return 'agora';
+  if (diff.inHours < 1) return 'há ${diff.inMinutes} min';
+  return 'há ${diff.inHours} h';
+}
+
+/// "Ana", "Ana e Bruno", "Ana, Bruno e Carla".
+String joinNames(List<String> names) => names.length < 2
+    ? names.join()
+    : '${names.take(names.length - 1).join(', ')} e ${names.last}';
+
+/// Hora de [iso] no aparelho, como "14:05".
+String clockTime(String? iso) {
+  final date = DateTime.tryParse(iso ?? '')?.toLocal();
+  if (date == null) return '';
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${two(date.hour)}:${two(date.minute)}';
+}

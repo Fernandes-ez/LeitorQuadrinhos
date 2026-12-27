@@ -81,8 +81,8 @@ class _DeviceValidationViewState extends State<_DeviceValidationView> {
 
         if (snapshot.hasError) {
           return _BlockedScreen(
-            title: 'Erro ao validar acesso',
-            message: snapshot.error.toString(),
+            title: 'Não deu para entrar',
+            message: 'Confira a internet e tente de novo.',
             onRetry: _retry,
           );
         }

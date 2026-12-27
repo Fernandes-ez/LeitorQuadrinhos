@@ -1,24 +1,19 @@
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/theme/app_theme.dart';
-import '../../../shared/widgets/chapter_cover.dart';
-import '../../../shared/widgets/smart_cover.dart';
-import '../../../shared/widgets/user_avatar.dart';
-import '../../catalog/presentation/saga_detail_page.dart';
+import '../../../shared/text_utils.dart';
+import '../../../shared/widgets/catalog_widgets.dart';
+import '../../../shared/widgets/sheets.dart';
+import '../../catalog/presentation/saga_review_sheet.dart' show ratingLabel;
 import '../../chat/presentation/chat_groups_page.dart';
-import '../../reader/presentation/reader_page.dart';
-import 'club_badges_section.dart';
-import 'top_sagas_section.dart';
-import 'user_posts_section.dart';
+import '../../home/presentation/inicio_page.dart' show secondaryButtonStyle;
+import '../data/profile_service.dart';
+import 'profile_sections.dart';
+import 'user_posts_page.dart';
 
-/// Perfil público de um membro: seguir, recém-lidos, lista de gostei e recomendações.
+/// O perfil de um membro, como o clube vê.
 class PublicProfilePage extends StatefulWidget {
-  const PublicProfilePage({
-    super.key,
-    required this.userId,
-    this.initialName,
-  });
+  const PublicProfilePage({super.key, required this.userId, this.initialName});
 
   final String userId;
   final String? initialName;
@@ -28,602 +23,261 @@ class PublicProfilePage extends StatefulWidget {
 }
 
 class _PublicProfilePageState extends State<PublicProfilePage> {
-  final _client = Supabase.instance.client;
-  late Future<_PublicProfileData> _future;
-  bool _togglingFollow = false;
+  final _service = ProfileService();
+  MemberProfile? _profile;
+  MemberStats? _stats;
+  Affinity? _affinity;
+  List<Json> _opinions = const [];
+  bool _failed = false;
+  bool _allOpinions = false;
+  bool? _sigo;
+  bool _saving = false;
 
-  bool get _isOwn => _client.auth.currentUser?.id == widget.userId;
+  bool get _isOwn => _service.uid == widget.userId;
+  String get _nome => _profile?.nome ?? widget.initialName ?? 'Membro';
 
   @override
   void initState() {
     super.initState();
-    _future = _load();
+    _load();
   }
 
-  Future<Map<String, dynamic>?> _loadAffinity() async {
-    if (_isOwn) return null;
+  Future<void> _load() async {
+    // O que falha fora do perfil em si só deixa de aparecer.
+    Future<void> tenta(Future<void> Function() parte) async {
+      try {
+        await parte();
+      } catch (_) {}
+    }
+
     try {
-      final rows = await _client.rpc(
-        'afinidade_usuario',
-        params: {'p_target_id': widget.userId},
-      );
-      if (rows is List && rows.isNotEmpty) {
-        return Map<String, dynamic>.from(rows.first as Map);
-      }
-    } catch (_) {}
-    return null;
-  }
-
-  Future<_PublicProfileData> _load() async {
-    final currentUserId = _client.auth.currentUser?.id;
-
-    final results = await Future.wait<dynamic>([
-      _client
-          .from('perfis')
-          .select('id, nome, is_admin, avatar_url')
-          .eq('id', widget.userId)
-          .maybeSingle(),
-      _client
-          .from('seguidores')
-          .select('seguidor_id')
-          .eq('seguido_id', widget.userId),
-      _client
-          .from('seguidores')
-          .select('seguido_id')
-          .eq('seguidor_id', widget.userId),
-      _client
-          .from('historico_leitura')
-          .select(
-            'pagina_atual, concluido, atualizado_em, capitulos(*, sagas(titulo))',
-          )
-          .eq('usuario_id', widget.userId)
-          .order('atualizado_em', ascending: false)
-          .limit(12),
-      _client
-          .from('avaliacoes')
-          .select('nota, sagas(*, capitulos(drive_file_id))')
-          .eq('usuario_id', widget.userId)
-          .inFilter('nota', [1, 2])
-          .order('atualizado_em', ascending: false)
-          .limit(15),
-    ]);
-
-    List<Map<String, dynamic>> recs = const [];
-    try {
-      final rpcRes = await _client.rpc(
-        'recomendar_sagas',
-        params: {'p_usuario_id': widget.userId, 'p_limite': 10},
-      );
-      recs = (rpcRes as List<dynamic>).map((e) {
-        final m = Map<String, dynamic>.from(e as Map);
-        m['id'] = m['saga_id'];
-        return m;
-      }).toList();
-    } catch (_) {}
-
-    final perfil = results[0] as Map?;
-    final followers = (results[1] as List<dynamic>)
-        .map((e) => (e as Map)['seguidor_id'] as String)
-        .toList();
-    final following = (results[2] as List<dynamic>)
-        .map((e) => (e as Map)['seguido_id'] as String)
-        .toList();
-    final recentReads = (results[3] as List<dynamic>)
-        .map((e) => Map<String, dynamic>.from(e as Map))
-        .toList();
-    final liked = (results[4] as List<dynamic>)
-        .map((e) => Map<String, dynamic>.from(e as Map))
-        .toList();
-
-    return _PublicProfileData(
-      nome: (perfil?['nome'] as String?) ?? widget.initialName ?? 'Membro',
-      avatarUrl: perfil?['avatar_url'] as String?,
-      isAdmin: (perfil?['is_admin'] as bool?) ?? false,
-      followersCount: followers.length,
-      followingCount: following.length,
-      isFollowing: currentUserId != null && followers.contains(currentUserId),
-      recentReads: recentReads,
-      likedSagas: liked,
-      recommendedSagas: recs,
-    );
-  }
-
-  Future<void> _toggleFollow(bool currentlyFollowing) async {
-    final currentUserId = _client.auth.currentUser?.id;
-    if (currentUserId == null || _isOwn || _togglingFollow) return;
-
-    setState(() => _togglingFollow = true);
-    try {
-      if (currentlyFollowing) {
-        await _client
-            .from('seguidores')
-            .delete()
-            .eq('seguidor_id', currentUserId)
-            .eq('seguido_id', widget.userId);
-      } else {
-        await _client.from('seguidores').insert({
-          'seguidor_id': currentUserId,
-          'seguido_id': widget.userId,
-        });
-      }
-      if (mounted) {
-        setState(() => _future = _load());
-      }
-    } finally {
-      if (mounted) setState(() => _togglingFollow = false);
+      final profile = _service.loadProfile(widget.userId);
+      profile.ignore();
+      await Future.wait([
+        () async {
+          final p = await profile;
+          if (!mounted) return;
+          setState(() {
+            _profile = p;
+            _sigo = p.sigo;
+            _failed = false;
+          });
+        }(),
+        tenta(() async {
+          final s = await _service.loadStats(widget.userId);
+          if (mounted) setState(() => _stats = s);
+        }),
+        tenta(() async {
+          final o = await _service.loadOpinions(widget.userId);
+          if (mounted) setState(() => _opinions = o);
+        }),
+        if (!_isOwn)
+          tenta(() async {
+            final a = await _service.loadAffinity(widget.userId);
+            if (mounted) setState(() => _affinity = a);
+          }),
+      ]);
+    } catch (_) {
+      if (mounted) setState(() => _failed = _profile == null);
     }
   }
 
-  String? _firstChapterFileId(Map<String, dynamic> saga) {
-    final caps = (saga['capitulos'] as List<dynamic>?) ?? const [];
-    if (caps.isEmpty) return null;
-    return (caps.first as Map)['drive_file_id'] as String?;
-  }
-
-  Future<void> _openFollowSheet(String nome, int initialTab) async {
-    await showFollowListSheet(
-      context,
-      userId: widget.userId,
-      userName: nome,
-      initialTab: initialTab,
-    );
-    if (mounted) setState(() => _future = _load());
+  Future<void> _toggleFollow() async {
+    final seguir = !(_sigo ?? false);
+    setState(() {
+      _sigo = seguir;
+      _saving = true;
+    });
+    try {
+      await _service.setFollowing(widget.userId, follow: seguir);
+      final p = await _service.loadProfile(widget.userId);
+      if (mounted) setState(() => _profile = p);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _sigo = !seguir);
+      showMessage(context, 'Não deu para salvar. Tente de novo.');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
+    final profile = _profile;
     return Scaffold(
-      appBar: AppBar(title: Text(widget.initialName ?? 'Perfil')),
-      body: SafeArea(
-        top: false,
-        child: FutureBuilder<_PublicProfileData>(
-          future: _future,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState != ConnectionState.done &&
-                !snapshot.hasData) {
-              return const Center(child: CircularProgressIndicator());
-            }
-            if (snapshot.hasError) {
-              return Center(child: Text('Erro: ${snapshot.error}'));
-            }
-            final data = snapshot.data!;
-
-            return RefreshIndicator(
-              onRefresh: () async => setState(() => _future = _load()),
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
-                children: [
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Row(
-                        children: [
-                          UserAvatar(
-                            name: data.nome,
-                            avatarUrl: data.avatarUrl,
-                            radius: 28,
-                          ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  data.nome,
-                                  style: theme.textTheme.titleLarge?.copyWith(
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Wrap(
-                                  spacing: 10,
-                                  runSpacing: 4,
-                                  children: [
-                                    InkWell(
-                                      onTap: () => _openFollowSheet(data.nome, 0),
-                                      borderRadius: BorderRadius.circular(6),
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          vertical: 2,
-                                          horizontal: 2,
-                                        ),
-                                        child: Text(
-                                          '${data.followersCount} seguidores',
-                                          style: TextStyle(
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.w600,
-                                            color: theme.colorScheme.primary,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    InkWell(
-                                      onTap: () => _openFollowSheet(data.nome, 1),
-                                      borderRadius: BorderRadius.circular(6),
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          vertical: 2,
-                                          horizontal: 2,
-                                        ),
-                                        child: Text(
-                                          '${data.followingCount} seguindo',
-                                          style: TextStyle(
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.w600,
-                                            color: theme.colorScheme.primary,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (!_isOwn) ...[
-                            IconButton.outlined(
-                              tooltip: 'Enviar mensagem privada',
-                              icon: const Icon(
-                                Icons.chat_bubble_outline_rounded,
-                                size: 20,
-                              ),
-                              onPressed: () => ChatGroupsPage.openDmWith(
-                                context,
-                                userId: widget.userId,
-                                userName: data.nome,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            data.isFollowing
-                                ? OutlinedButton(
-                                    onPressed: _togglingFollow
-                                        ? null
-                                        : () => _toggleFollow(true),
-                                    child: const Text('Seguindo'),
-                                  )
-                                : FilledButton(
-                                    onPressed: _togglingFollow
-                                        ? null
-                                        : () => _toggleFollow(false),
-                                    child: const Text('Seguir'),
-                                  ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  if (!_isOwn)
-                    FutureBuilder<Map<String, dynamic>?>(
-                      future: _loadAffinity(),
-                      builder: (_, snap) {
-                        final aff = snap.data;
-                        if (aff == null) return const SizedBox.shrink();
-                        final common = (aff['em_comum'] as num?)?.toInt() ?? 0;
-                        if (common == 0) return const SizedBox.shrink();
-                        final pct =
-                            (aff['afinidade_pct'] as num?)?.toInt() ?? 0;
-                        final titles =
-                            ((aff['sagas_em_comum'] as List<dynamic>?) ??
-                                    const [])
-                                .map((e) => e.toString())
-                                .take(3)
-                                .toList();
-                        return Container(
-                          margin: const EdgeInsets.only(bottom: 12),
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: AppTheme.surfaceCard,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: theme.colorScheme.primary
-                                  .withValues(alpha: 0.35),
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(Icons.favorite_rounded,
-                                  color: theme.colorScheme.primary, size: 20),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      '$pct% de afinidade • $common saga(s) em comum',
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 13,
-                                      ),
-                                    ),
-                                    if (titles.isNotEmpty)
-                                      Text(
-                                        'Vocês curtiram: ${titles.join(', ')}',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontSize: 11,
-                                          color: AppTheme.textMuted,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
+      appBar: AppBar(),
+      body: profile == null
+          ? Center(
+              child: _failed
+                  ? MessageState.error(
+                      onRetry: () {
+                        setState(() => _failed = false);
+                        _load();
                       },
-                    ),
-                  TopSagasSection(userId: widget.userId),
-                  const SizedBox(height: 12),
-                  ClubBadgesSection(userId: widget.userId),
-                  const SizedBox(height: 22),
-                  Text(
-                    'Publicações no Feed',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  UserPostsSection(userId: widget.userId, canDelete: _isOwn),
-                  const SizedBox(height: 22),
-                  Text(
-                    'Recém-lidos',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  if (data.recentReads.isEmpty)
-                    const Text(
-                      'Nenhuma leitura registrada ainda.',
-                      style: TextStyle(color: AppTheme.textMuted),
                     )
-                  else
-                    SizedBox(
-                      height: 196,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: data.recentReads.length,
-                        separatorBuilder: (_, _) => const SizedBox(width: 12),
-                        itemBuilder: (_, idx) {
-                          final item = data.recentReads[idx];
-                          final capRaw = item['capitulos'];
-                          if (capRaw is! Map) return const SizedBox.shrink();
-                          final cap = Map<String, dynamic>.from(capRaw);
-                          final fileId =
-                              (cap['drive_file_id'] as String?) ?? '';
-                          return SizedBox(
-                            width: 126,
-                            child: Card(
-                              clipBehavior: Clip.antiAlias,
-                              child: InkWell(
-                                onTap: () => Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                    builder: (_) => ReaderPage(capitulo: cap),
-                                  ),
-                                ),
-                                child: Stack(
-                                  fit: StackFit.expand,
-                                  children: [
-                                    ChapterCover(
-                                      driveFileId: fileId,
-                                      numero: cap['numero'],
-                                    ),
-                                    const DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        gradient: LinearGradient(
-                                          begin: Alignment.topCenter,
-                                          end: Alignment.bottomCenter,
-                                          stops: [0.45, 1.0],
-                                          colors: [
-                                            Colors.transparent,
-                                            Color(0xEA0A0B0E),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                    Positioned(
-                                      left: 8,
-                                      right: 8,
-                                      bottom: 8,
-                                      child: Text(
-                                        (cap['titulo'] as String?) ??
-                                            'Capítulo',
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                  const SizedBox(height: 22),
-                  Text(
-                    'Lista de Gostei',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
+                  : const CircularProgressIndicator(),
+            )
+          : RefreshIndicator(
+              onRefresh: _load,
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 720),
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
+                    children: _content(profile),
                   ),
-                  const SizedBox(height: 10),
-                  if (data.likedSagas.isEmpty)
-                    const Text(
-                      'Nenhuma saga avaliada positivamente ainda.',
-                      style: TextStyle(color: AppTheme.textMuted),
-                    )
-                  else
-                    _buildSagaHorizontalList(
-                      data.likedSagas
-                          .map((e) =>
-                              Map<String, dynamic>.from(e['sagas'] as Map))
-                          .toList(),
-                    ),
-                  if (data.recommendedSagas.isNotEmpty) ...[
-                    const SizedBox(height: 22),
-                    Text(
-                      'Recomendações para este perfil',
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    _buildSagaHorizontalList(data.recommendedSagas),
-                  ],
-                ],
-              ),
-            );
-          },
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSagaHorizontalList(List<Map<String, dynamic>> sagas) {
-    return SizedBox(
-      height: 196,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: sagas.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 12),
-        itemBuilder: (_, idx) {
-          final saga = sagas[idx];
-          return SizedBox(
-            width: 126,
-            child: Card(
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => SagaDetailPage(saga: saga),
-                  ),
-                ),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    SmartCover(
-                      imageDriveId: saga['capa_drive_id'] as String?,
-                      fallbackChapterFileId: _firstChapterFileId(saga),
-                    ),
-                    const DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          stops: [0.45, 1.0],
-                          colors: [
-                            Colors.transparent,
-                            Color(0xEA0A0B0E),
-                          ],
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      left: 8,
-                      right: 8,
-                      bottom: 8,
-                      child: Text(
-                        (saga['titulo'] as String?) ?? 'Saga',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  ],
                 ),
               ),
             ),
-          );
-        },
-      ),
     );
   }
-}
 
-class _PublicProfileData {
-  const _PublicProfileData({
-    required this.nome,
-    this.avatarUrl,
-    required this.isAdmin,
-    required this.followersCount,
-    required this.followingCount,
-    required this.isFollowing,
-    required this.recentReads,
-    required this.likedSagas,
-    required this.recommendedSagas,
-  });
-
-  final String nome;
-  final String? avatarUrl;
-  final bool isAdmin;
-  final int followersCount;
-  final int followingCount;
-  final bool isFollowing;
-  final List<Map<String, dynamic>> recentReads;
-  final List<Map<String, dynamic>> likedSagas;
-  final List<Map<String, dynamic>> recommendedSagas;
-}
-
-/// Abre um bottom sheet com abas de Seguidores e Seguindo de [userId].
-Future<void> showFollowListSheet(
-  BuildContext context, {
-  required String userId,
-  required String userName,
-  int initialTab = 0,
-}) async {
-  await showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    builder: (ctx) => DraggableScrollableSheet(
-      expand: false,
-      initialChildSize: 0.65,
-      maxChildSize: 0.9,
-      builder: (_, scrollCtrl) => DefaultTabController(
-        length: 2,
-        initialIndex: initialTab.clamp(0, 1),
-        child: Column(
+  List<Widget> _content(MemberProfile profile) {
+    final stats = _stats;
+    final mostradas = _allOpinions ? _opinions : _opinions.take(3);
+    return [
+      ProfileHeader(
+        userId: widget.userId,
+        nome: profile.nome,
+        avatarUrl: profile.avatarUrl,
+        profile: profile,
+      ),
+      if (!_isOwn) ...[
+        const SizedBox(height: 16),
+        Row(
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
-              child: Text(
-                userName,
-                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
+            Expanded(child: _followButton()),
+            const SizedBox(width: 10),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => ChatGroupsPage.openDmWith(
+                  context,
+                  userId: widget.userId,
+                  userName: profile.nome,
+                  avatarUrl: profile.avatarUrl,
+                ),
+                style: secondaryButtonStyle.copyWith(
+                  minimumSize: const WidgetStatePropertyAll(Size(56, 52)),
+                ),
+                icon: const Icon(Icons.chat_bubble_outline_rounded, size: 20),
+                label: const Text('Conversar'),
               ),
             ),
-            const TabBar(
-              tabs: [
-                Tab(text: 'Seguidores'),
-                Tab(text: 'Seguindo'),
-              ],
+          ],
+        ),
+      ],
+      if (_affinity case final a?) ...[
+        const SizedBox(height: 22),
+        _AffinityCard(a),
+      ],
+      const SizedBox(height: 22),
+      StatRow([
+        (stats == null ? '…' : '${stats.lidas}', 'edições lidas'),
+        (stats == null ? '…' : '${stats.opinioes}', 'opiniões'),
+        (
+          stats == null ? '…' : streakLabel(stats.sequencia),
+          stats?.sequencia == 1 ? 'seguido' : 'seguidos',
+        ),
+      ]),
+      if (profile.favoritas.isNotEmpty) ...[
+        const SizedBox(height: 16),
+        const ProfileSectionTitle('Sagas favoritas'),
+        const SizedBox(height: 4),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: FavoriteSagas(profile.favoritas),
+        ),
+      ],
+      if (stats != null) ...[
+        const SizedBox(height: 16),
+        AchievementsSection(stats),
+      ],
+      if (_opinions.isNotEmpty) ...[
+        const SizedBox(height: 16),
+        ProfileSectionTitle(
+          _isOwn ? 'Suas opiniões' : 'Opiniões de ${_firstName(profile.nome)}',
+          action: _opinions.length > 3 && !_allOpinions
+              ? 'Ver as ${_opinions.length}'
+              : null,
+          onAction: () => setState(() => _allOpinions = true),
+        ),
+        for (final o in mostradas)
+          if (o['sagas'] is Map) _opinion(o),
+      ],
+      const SizedBox(height: 16),
+      OutlinedButton(
+        onPressed: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => UserPostsPage(
+              userId: widget.userId,
+              title: _isOwn ? 'Seus posts' : 'Posts de ${_firstName(_nome)}',
             ),
+          ),
+        ),
+        style: secondaryButtonStyle,
+        child: const Text('Ver os posts no Feed'),
+      ),
+    ];
+  }
+
+  static String _firstName(String nome) => nome.trim().split(' ').first;
+
+  Widget _followButton() {
+    final sigo = _sigo ?? false;
+    const size = Size(56, 52);
+    final onPressed = _saving ? null : _toggleFollow;
+    return sigo
+        ? OutlinedButton(
+            onPressed: onPressed,
+            style: secondaryButtonStyle.copyWith(
+              minimumSize: const WidgetStatePropertyAll(size),
+            ),
+            child: const Text('Seguindo'),
+          )
+        : FilledButton(
+            onPressed: onPressed,
+            style: FilledButton.styleFrom(minimumSize: size),
+            child: const Text('Seguir'),
+          );
+  }
+
+  Widget _opinion(Json o) {
+    final saga = Json.from(o['sagas'] as Map);
+    final resenha = ((o['resenha'] as String?) ?? '').trim();
+    final nota = ratingLabel((o['nota'] as num?)?.toInt()) ?? '';
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: () => openSaga(context, saga),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          children: [
+            SagaCover(saga: saga, width: 48, radius: 7),
+            const SizedBox(width: 14),
             Expanded(
-              child: TabBarView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _FollowListTab(
-                    userId: userId,
-                    showFollowers: true,
-                    scrollController: scrollCtrl,
+                  Text(
+                    (saga['titulo'] as String?) ?? 'Saga',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
-                  _FollowListTab(
-                    userId: userId,
-                    showFollowers: false,
-                    scrollController: scrollCtrl,
+                  Text(
+                    resenha.isEmpty ? nota : '$nota: “$resenha”',
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      height: 1.4,
+                      color: AppTheme.textMuted,
+                    ),
                   ),
                 ],
               ),
@@ -631,120 +285,82 @@ Future<void> showFollowListSheet(
           ],
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
-class _FollowListTab extends StatefulWidget {
-  const _FollowListTab({
-    required this.userId,
-    required this.showFollowers,
-    required this.scrollController,
-  });
+class _AffinityCard extends StatelessWidget {
+  const _AffinityCard(this.affinity);
 
-  final String userId;
-  final bool showFollowers;
-  final ScrollController scrollController;
-
-  @override
-  State<_FollowListTab> createState() => _FollowListTabState();
-}
-
-class _FollowListTabState extends State<_FollowListTab> {
-  final _client = Supabase.instance.client;
-  late Future<List<Map<String, dynamic>>> _future;
-
-  @override
-  void initState() {
-    super.initState();
-    _future = _load();
-  }
-
-  Future<List<Map<String, dynamic>>> _load() async {
-    final rows = widget.showFollowers
-        ? await _client
-            .from('seguidores')
-            .select('seguidor_id, perfis!seguidores_seguidor_id_fkey(id, nome)')
-            .eq('seguido_id', widget.userId)
-            .order('criado_em', ascending: false)
-        : await _client
-            .from('seguidores')
-            .select('seguido_id, perfis!seguidores_seguido_id_fkey(id, nome)')
-            .eq('seguidor_id', widget.userId)
-            .order('criado_em', ascending: false);
-
-    return (rows as List<dynamic>).map((raw) {
-      final m = raw as Map;
-      final perfil = m['perfis'] as Map?;
-      final id = (perfil?['id'] as String?) ??
-          (m[widget.showFollowers ? 'seguidor_id' : 'seguido_id'] as String);
-      final nome = (perfil?['nome'] as String?) ?? 'Membro';
-      return {'id': id, 'nome': nome};
-    }).toList();
-  }
+  final Affinity affinity;
 
   @override
   Widget build(BuildContext context) {
-    final myId = _client.auth.currentUser?.id;
-
-    return FutureBuilder<List<Map<String, dynamic>>>(
-      future: _future,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState != ConnectionState.done) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        final users = snapshot.data ?? const [];
-        if (users.isEmpty) {
-          return Center(
-            child: Text(
-              widget.showFollowers
-                  ? 'Nenhum seguidor ainda.'
-                  : 'Não está seguindo ninguém ainda.',
-              style: const TextStyle(color: AppTheme.textMuted),
-            ),
-          );
-        }
-        return ListView.builder(
-          controller: widget.scrollController,
-          itemCount: users.length,
-          itemBuilder: (_, i) {
-            final u = users[i];
-            final uid = u['id'] as String;
-            final nome = u['nome'] as String;
-            return ListTile(
-              leading: CircleAvatar(
-                child: Text(nome.isNotEmpty ? nome[0].toUpperCase() : 'M'),
+    final sagas = affinity.sagas;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppTheme.surfaceCard,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(
+                '${affinity.porcento}%',
+                style: Theme.of(context).textTheme.headlineLarge
+                    ?.copyWith(fontSize: 34),
               ),
-              title: Text(nome),
-              trailing: uid != myId
-                  ? IconButton(
-                      tooltip: 'Enviar mensagem privada',
-                      icon: const Icon(Icons.chat_bubble_outline_rounded),
-                      onPressed: () {
-                        Navigator.of(context).pop();
-                        ChatGroupsPage.openDmWith(
-                          context,
-                          userId: uid,
-                          userName: nome,
-                        );
-                      },
-                    )
-                  : null,
-              onTap: () {
-                Navigator.of(context).pop();
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => PublicProfilePage(
-                      userId: uid,
-                      initialName: nome,
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      affinity.titulo,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      '${countLabel(affinity.emComum, 'saga avaliada', 'sagas avaliadas')} por vocês dois',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        color: AppTheme.textMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (sagas.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            const Text(
+              'Vocês dois gostaram de',
+              style: TextStyle(fontSize: 14, color: AppTheme.textMuted),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 10,
+              children: [
+                for (final s in sagas)
+                  Semantics(
+                    button: true,
+                    label: s['titulo'] as String?,
+                    child: InkWell(
+                      onTap: () => openSaga(context, s),
+                      child: SagaCover(saga: s, width: 56, radius: 8),
                     ),
                   ),
-                );
-              },
-            );
-          },
-        );
-      },
+              ],
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

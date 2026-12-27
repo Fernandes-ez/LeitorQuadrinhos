@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -36,7 +35,6 @@ class SagaProgress {
 
 /// Junta o histórico, do mais recente ao mais antigo, com as edições de cada
 /// saga e resolve o que ler em seguida.
-@visibleForTesting
 List<SagaProgress> buildProgress(List<Json> historico, List<Json> capitulos) {
   final edicoes = <String, List<Json>>{};
   for (final c in capitulos) {

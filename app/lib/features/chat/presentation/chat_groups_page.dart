@@ -1,95 +1,59 @@
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../shared/text_utils.dart';
+import '../../../shared/widgets/catalog_widgets.dart';
+import '../../../shared/widgets/sheets.dart';
+import '../../../shared/widgets/user_avatar.dart';
+import '../../home/presentation/inicio_page.dart'
+    show PageHeader, secondaryButtonStyle;
+import '../data/chat_service.dart';
 import 'chat_room_page.dart';
+import 'new_group_page.dart';
+import 'people_picker.dart';
 
-/// Lista de conversas privadas (DM) e grupos de chat (públicos e privados).
+enum _Filter { tudo, pessoas, grupos }
+
+/// Conversas e grupos em uma lista só, da mais recente para a mais antiga. No
+/// computador, a conversa aberta fica ao lado.
 class ChatGroupsPage extends StatefulWidget {
-  const ChatGroupsPage({super.key});
+  const ChatGroupsPage({
+    super.key,
+    this.unreadCount = 0,
+    this.onOpenNotifications,
+    this.onRead,
+  });
 
-  /// Abre ou cria uma conversa privada 1-para-1 com [userId] e navega para a sala.
+  final int unreadCount;
+  final VoidCallback? onOpenNotifications;
+
+  /// Chamado quando uma conversa foi vista.
+  final VoidCallback? onRead;
+
+  /// Abre a conversa privada com [userId].
   static Future<void> openDmWith(
     BuildContext context, {
     required String userId,
     String? userName,
+    String? avatarUrl,
   }) async {
-    final client = Supabase.instance.client;
-    final grupoId = await client.rpc(
-      'obter_ou_criar_dm',
-      params: {'p_outro_usuario_id': userId},
-    ) as String;
-    final row = await client
-        .from('chat_grupos')
-        .select('*')
-        .eq('id', grupoId)
-        .single();
-    final grupo = Map<String, dynamic>.from(row);
-    grupo['_dmPeerId'] = userId;
-    if (userName != null) grupo['_dmPeerName'] = userName;
+    final Json grupo;
+    try {
+      grupo = await ChatService().openDm(
+        userId,
+        name: userName,
+        avatarUrl: avatarUrl,
+      );
+    } catch (_) {
+      if (context.mounted) {
+        showMessage(context, 'Não deu para abrir a conversa. Tente de novo.');
+      }
+      return;
+    }
     if (!context.mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => ChatRoomPage(grupo: grupo)),
-    );
-  }
-
-  /// Retorna os IDs de membros que se seguem mutuamente com o usuário atual.
-  static Future<Set<String>> fetchMutualFollowerIds() async {
-    final client = Supabase.instance.client;
-    final uid = client.auth.currentUser?.id;
-    if (uid == null) return const {};
-    try {
-      final results = await Future.wait([
-        client.from('seguidores').select('seguido_id').eq('seguidor_id', uid),
-        client.from('seguidores').select('seguidor_id').eq('seguido_id', uid),
-      ]);
-      final following = (results[0] as List<dynamic>)
-          .map((e) => (e as Map)['seguido_id'] as String)
-          .toSet();
-      final followers = (results[1] as List<dynamic>)
-          .map((e) => (e as Map)['seguidor_id'] as String)
-          .toSet();
-      return following.intersection(followers);
-    } catch (_) {
-      return const {};
-    }
-  }
-
-  /// Conta quantas conversas/grupos em que o usuário participa têm mensagens não lidas.
-  static Future<int> fetchTotalUnread() async {
-    final client = Supabase.instance.client;
-    final uid = client.auth.currentUser?.id;
-    if (uid == null) return 0;
-    try {
-      final memberships = await client
-          .from('chat_membros')
-          .select('grupo_id, ultimo_acesso_em')
-          .eq('usuario_id', uid);
-      final list = memberships as List<dynamic>;
-      if (list.isEmpty) return 0;
-
-      var unread = 0;
-      await Future.wait(list.map((raw) async {
-        final m = raw as Map;
-        final gid = m['grupo_id'] as String;
-        final lastSeen = m['ultimo_acesso_em'] as String?;
-        var q = client
-            .from('chat_mensagens')
-            .select('id')
-            .eq('grupo_id', gid)
-            .neq('usuario_id', uid);
-        if (lastSeen != null) {
-          q = q.gt('criado_em', lastSeen);
-        }
-        final rows = await q.limit(1);
-        if ((rows as List<dynamic>).isNotEmpty) {
-          unread++;
-        }
-      }));
-      return unread;
-    } catch (_) {
-      return 0;
-    }
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => ChatRoomPage(grupo: grupo)));
   }
 
   @override
@@ -97,653 +61,474 @@ class ChatGroupsPage extends StatefulWidget {
 }
 
 class _ChatGroupsPageState extends State<ChatGroupsPage> {
-  final _client = Supabase.instance.client;
-  late Future<
-      ({
-        List<Map<String, dynamic>> dms,
-        List<Map<String, dynamic>> meusGrupos,
-        List<Map<String, dynamic>> publicosDisponiveis,
-      })> _groupsFuture;
+  final _service = ChatService();
+  List<Conversation>? _minhas;
+  List<Json> _abertos = const [];
+  bool _failed = false;
+  _Filter _filter = _Filter.tudo;
+
+  /// Grupo mostrado ao lado, no computador.
+  Json? _aberta;
 
   @override
   void initState() {
     super.initState();
-    _groupsFuture = _loadGroups();
+    _load();
   }
 
-  Future<
-      ({
-        List<Map<String, dynamic>> dms,
-        List<Map<String, dynamic>> meusGrupos,
-        List<Map<String, dynamic>> publicosDisponiveis,
-      })> _loadGroups() async {
-    final uid = _client.auth.currentUser?.id;
-    if (uid == null) {
-      return (
-        dms: <Map<String, dynamic>>[],
-        meusGrupos: <Map<String, dynamic>>[],
-        publicosDisponiveis: <Map<String, dynamic>>[],
+  Future<void> _load() async {
+    try {
+      final dados = await _service.load();
+      if (!mounted) return;
+      setState(() {
+        _minhas = dados.minhas;
+        _abertos = dados.abertos;
+        _failed = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _failed = _minhas == null);
+    }
+  }
+
+  Future<void> _open(Json grupo) async {
+    if (isWideLayout(context)) {
+      setState(() => _aberta = grupo);
+      return;
+    }
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => ChatRoomPage(grupo: grupo)));
+    if (!mounted) return;
+    widget.onRead?.call();
+    await _load();
+  }
+
+  Future<void> _join(Json grupo) async {
+    try {
+      await _service.join(grupo['id'] as String);
+    } catch (_) {
+      if (mounted) {
+        showMessage(context, 'Não deu para entrar no grupo. Tente de novo.');
+      }
+      return;
+    }
+    if (!mounted) return;
+    _load();
+    await _open(grupo);
+  }
+
+  void _start() => showActionSheet(
+    context,
+    title: 'Começar uma conversa',
+    actions: [
+      (
+        icon: Icons.person_outline_rounded,
+        label: 'Conversar com uma pessoa',
+        detail: 'Só vocês dois veem',
+        onTap: _pickPerson,
+      ),
+      (
+        icon: Icons.group_outlined,
+        label: 'Criar um grupo',
+        detail: 'Aberto ao clube ou só para convidados',
+        onTap: _newGroup,
+      ),
+    ],
+  );
+
+  Future<void> _pickPerson() async {
+    final pessoa = await showAppSheet<Json>(
+      context,
+      builder: (ctx) => PeopleSheet(
+        title: 'Conversar com quem?',
+        onPick: (p) => Navigator.pop(ctx, p),
+      ),
+    );
+    if (pessoa == null || !mounted) return;
+    try {
+      final grupo = await _service.openDm(
+        pessoa['id'] as String,
+        name: pessoa['nome'] as String?,
+        avatarUrl: pessoa['avatar_url'] as String?,
       );
-    }
-
-    final results = await Future.wait([
-      _client
-          .from('chat_grupos')
-          .select('*')
-          .order('criado_em', ascending: false),
-      _client
-          .from('chat_membros')
-          .select('grupo_id, ultimo_acesso_em, papel')
-          .eq('usuario_id', uid),
-    ]);
-
-    final allGroups = (results[0] as List<dynamic>)
-        .map((e) => Map<String, dynamic>.from(e as Map))
-        .toList();
-    final memberships = <String, Map<String, dynamic>>{};
-    for (final raw in results[1] as List<dynamic>) {
-      final m = Map<String, dynamic>.from(raw as Map);
-      memberships[m['grupo_id'] as String] = m;
-    }
-
-    final dms = <Map<String, dynamic>>[];
-    final meusGrupos = <Map<String, dynamic>>[];
-    final publicosDisponiveis = <Map<String, dynamic>>[];
-
-    for (final g in allGroups) {
-      final gid = g['id'] as String;
-      final mem = memberships[gid];
-      if (mem != null) {
-        g['_papel'] = mem['papel'];
-        g['_ultimo_acesso_em'] = mem['ultimo_acesso_em'];
-        if (g['is_dm'] == true) {
-          dms.add(g);
-        } else {
-          meusGrupos.add(g);
-        }
-      } else if (g['privado'] != true && g['is_dm'] != true) {
-        publicosDisponiveis.add(g);
+      if (!mounted) return;
+      await _open(grupo);
+      if (mounted) await _load();
+    } catch (_) {
+      if (mounted) {
+        showMessage(context, 'Não deu para abrir a conversa. Tente de novo.');
       }
     }
-
-    final joined = [...dms, ...meusGrupos];
-    await Future.wait(joined.map((g) async {
-      final gid = g['id'] as String;
-      final lastSeen = g['_ultimo_acesso_em'] as String?;
-      try {
-        if (g['is_dm'] == true) {
-          final peerRows = await _client
-              .from('chat_membros')
-              .select('usuario_id, perfis(id, nome)')
-              .eq('grupo_id', gid)
-              .neq('usuario_id', uid)
-              .limit(1);
-          if ((peerRows as List<dynamic>).isNotEmpty) {
-            final peer = peerRows.first as Map;
-            final perfil = peer['perfis'] as Map?;
-            g['_dmPeerId'] = peer['usuario_id'];
-            g['_dmPeerName'] = (perfil?['nome'] as String?) ?? 'Membro';
-          }
-        }
-
-        final lastMsgs = await _client
-            .from('chat_mensagens')
-            .select('texto, saga_id, capitulo_id, criado_em, perfis(nome)')
-            .eq('grupo_id', gid)
-            .order('criado_em', ascending: false)
-            .limit(1);
-        if ((lastMsgs as List<dynamic>).isNotEmpty) {
-          g['_lastMsg'] = Map<String, dynamic>.from(lastMsgs.first as Map);
-        }
-        var unreadQ = _client
-            .from('chat_mensagens')
-            .select('id')
-            .eq('grupo_id', gid)
-            .neq('usuario_id', uid);
-        if (lastSeen != null) {
-          unreadQ = unreadQ.gt('criado_em', lastSeen);
-        }
-        final unreadRows = await unreadQ.limit(99);
-        g['_unread'] = (unreadRows as List<dynamic>).length;
-      } catch (_) {}
-    }));
-
-    return (
-      dms: dms,
-      meusGrupos: meusGrupos,
-      publicosDisponiveis: publicosDisponiveis,
-    );
   }
 
-  void _refresh() {
-    setState(() {
-      _groupsFuture = _loadGroups();
-    });
-  }
-
-  Future<void> _joinPublicGroup(Map<String, dynamic> group) async {
-    final uid = _client.auth.currentUser?.id;
-    if (uid == null) return;
-    await _client.from('chat_membros').insert({
-      'grupo_id': group['id'],
-      'usuario_id': uid,
-      'papel': 'membro',
-    });
-    if (!mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => ChatRoomPage(grupo: group)),
-    );
-    _refresh();
-  }
-
-  Future<List<Map<String, dynamic>>> _loadSortedMembersForPicker() async {
-    final uid = _client.auth.currentUser?.id;
-    if (uid == null) return const [];
-    final results = await Future.wait<dynamic>([
-      _client
-          .from('perfis')
-          .select('id, nome')
-          .eq('ativo', true)
-          .neq('id', uid)
-          .order('nome', ascending: true),
-      ChatGroupsPage.fetchMutualFollowerIds(),
-    ]);
-    final mutuals = results[1] as Set<String>;
-    final list = (results[0] as List<dynamic>).map((e) {
-      final m = Map<String, dynamic>.from(e as Map);
-      m['_mutual'] = mutuals.contains(m['id']);
-      return m;
-    }).toList();
-    list.sort((a, b) {
-      final am = a['_mutual'] == true ? 0 : 1;
-      final bm = b['_mutual'] == true ? 0 : 1;
-      if (am != bm) return am.compareTo(bm);
-      return ((a['nome'] as String?) ?? '')
-          .compareTo((b['nome'] as String?) ?? '');
-    });
-    return list;
-  }
-
-  Future<void> _showNewDmDialog() async {
-    final members = await _loadSortedMembersForPicker();
-    if (!mounted) return;
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Nova conversa privada'),
-        content: members.isEmpty
-            ? const Text('Nenhum outro membro ativo encontrado.')
-            : SizedBox(
-                width: 340,
-                height: 320,
-                child: ListView.builder(
-                  itemCount: members.length,
-                  itemBuilder: (_, i) {
-                    final m = members[i];
-                    final nome = (m['nome'] as String?) ?? 'Membro';
-                    final isMutual = m['_mutual'] == true;
-                    return ListTile(
-                      leading: CircleAvatar(
-                        child: Text(
-                          nome.isNotEmpty ? nome[0].toUpperCase() : 'M',
-                        ),
-                      ),
-                      title: Text(nome),
-                      subtitle: isMutual
-                          ? const Text(
-                              'Vocês se seguem mutuamente',
-                              style: TextStyle(fontSize: 11),
-                            )
-                          : null,
-                      trailing: const Icon(Icons.chat_bubble_outline_rounded),
-                      onTap: () async {
-                        Navigator.of(ctx).pop();
-                        await ChatGroupsPage.openDmWith(
-                          context,
-                          userId: m['id'] as String,
-                          userName: nome,
-                        );
-                        if (mounted) _refresh();
-                      },
-                    );
-                  },
-                ),
-              ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Fechar'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _showCreateGroupDialog() async {
-    final uid = _client.auth.currentUser?.id;
-    if (uid == null) return;
-
-    final nomeCtrl = TextEditingController();
-    final descCtrl = TextEditingController();
-    var privado = false;
-    var creating = false;
-    final selectedMemberIds = <String>{};
-    List<Map<String, dynamic>>? membros;
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) {
-          if (privado && membros == null) {
-            _loadSortedMembersForPicker().then((list) {
-              if (ctx.mounted) {
-                setDialogState(() => membros = list);
-              }
-            });
-          }
-
-          final mutualIds = (membros ?? const [])
-              .where((m) => m['_mutual'] == true)
-              .map((m) => m['id'] as String)
-              .toList();
-
-          return AlertDialog(
-            title: const Text('Novo Grupo de Chat'),
-            content: SizedBox(
-              width: 380,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TextField(
-                      controller: nomeCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'Nome do grupo',
-                        hintText: 'Ex: Clube DC, Recomendações...',
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: descCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'Descrição (opcional)',
-                      ),
-                      maxLines: 2,
-                    ),
-                    const SizedBox(height: 8),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Grupo privado'),
-                      subtitle: const Text(
-                        'Apenas membros convidados podem ver e entrar',
-                        style: TextStyle(fontSize: 12),
-                      ),
-                      value: privado,
-                      onChanged: (v) => setDialogState(() => privado = v),
-                    ),
-                    if (privado) ...[
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          const Expanded(
-                            child: Text(
-                              'Convidar membros:',
-                              style: TextStyle(fontWeight: FontWeight.w600),
-                            ),
-                          ),
-                          if (mutualIds.isNotEmpty)
-                            TextButton(
-                              onPressed: () {
-                                setDialogState(() {
-                                  selectedMemberIds.addAll(mutualIds);
-                                });
-                              },
-                              child: const Text('Selecionar mútuos'),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      if (membros == null)
-                        const Padding(
-                          padding: EdgeInsets.all(12),
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      else if (membros!.isEmpty)
-                        const Text(
-                          'Nenhum outro membro ativo encontrado.',
-                          style: TextStyle(color: AppTheme.textMuted),
-                        )
-                      else
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxHeight: 200),
-                          child: ListView.builder(
-                            shrinkWrap: true,
-                            itemCount: membros!.length,
-                            itemBuilder: (_, i) {
-                              final m = membros![i];
-                              final id = m['id'] as String;
-                              final isMutual = m['_mutual'] == true;
-                              return CheckboxListTile(
-                                dense: true,
-                                contentPadding: EdgeInsets.zero,
-                                title: Text((m['nome'] as String?) ?? 'Membro'),
-                                subtitle: isMutual
-                                    ? const Text(
-                                        'Seguem mutuamente',
-                                        style: TextStyle(fontSize: 11),
-                                      )
-                                    : null,
-                                value: selectedMemberIds.contains(id),
-                                onChanged: (checked) {
-                                  setDialogState(() {
-                                    if (checked == true) {
-                                      selectedMemberIds.add(id);
-                                    } else {
-                                      selectedMemberIds.remove(id);
-                                    }
-                                  });
-                                },
-                              );
-                            },
-                          ),
-                        ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: creating ? null : () => Navigator.of(ctx).pop(),
-                child: const Text('Cancelar'),
-              ),
-              FilledButton(
-                onPressed: creating
-                    ? null
-                    : () async {
-                        final nome = nomeCtrl.text.trim();
-                        if (nome.isEmpty) return;
-                        setDialogState(() => creating = true);
-                        try {
-                          final inserted = await _client
-                              .from('chat_grupos')
-                              .insert({
-                                'nome': nome,
-                                'descricao': descCtrl.text.trim().isEmpty
-                                    ? null
-                                    : descCtrl.text.trim(),
-                                'privado': privado,
-                                'criado_por': uid,
-                              })
-                              .select()
-                              .single();
-                          final gid = inserted['id'] as String;
-                          if (privado && selectedMemberIds.isNotEmpty) {
-                            await _client.from('chat_membros').insert(
-                                  selectedMemberIds
-                                      .map((mid) => {
-                                            'grupo_id': gid,
-                                            'usuario_id': mid,
-                                            'papel': 'membro',
-                                          })
-                                      .toList(),
-                                );
-                          }
-                          if (ctx.mounted) Navigator.of(ctx).pop();
-                          if (mounted) {
-                            await Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => ChatRoomPage(
-                                  grupo: Map<String, dynamic>.from(inserted),
-                                ),
-                              ),
-                            );
-                            _refresh();
-                          }
-                        } catch (e) {
-                          setDialogState(() => creating = false);
-                          if (ctx.mounted) {
-                            ScaffoldMessenger.of(ctx).showSnackBar(
-                              SnackBar(content: Text('Erro ao criar grupo: $e')),
-                            );
-                          }
-                        }
-                      },
-                child: Text(creating ? 'Criando...' : 'Criar'),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-    nomeCtrl.dispose();
-    descCtrl.dispose();
-  }
-
-  String _previewText(Map<String, dynamic>? lastMsg, String? fallbackDesc) {
-    if (lastMsg == null) {
-      return (fallbackDesc != null && fallbackDesc.isNotEmpty)
-          ? fallbackDesc
-          : 'Nenhuma mensagem ainda';
-    }
-    final sender = (lastMsg['perfis'] as Map?)?['nome'] as String? ?? 'Membro';
-    final texto = (lastMsg['texto'] as String?) ?? '';
-    if (texto.isNotEmpty) return '$sender: $texto';
-    if (lastMsg['capitulo_id'] != null) return '$sender indicou um capítulo';
-    if (lastMsg['saga_id'] != null) return '$sender indicou uma saga';
-    return '$sender enviou uma mensagem';
+  Future<void> _newGroup() async {
+    final grupo = await Navigator.of(context)
+        .push(MaterialPageRoute<Json>(builder: (_) => const NewGroupPage()));
+    if (grupo == null || !mounted) return;
+    _load();
+    await _open(grupo);
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
+    final wide = isWideLayout(context);
+    final nova = IconButton(
+      tooltip: 'Nova conversa',
+      icon: const Icon(Icons.add_rounded, size: 28),
+      onPressed: _start,
+    );
+    final lista = SafeArea(
+      bottom: false,
+      child: RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.only(bottom: 28),
+          children: [
+            if (wide)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 28, 12, 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Chat',
+                        style: Theme.of(context).textTheme.headlineLarge
+                            ?.copyWith(fontSize: 28),
+                      ),
+                    ),
+                    nova,
+                  ],
+                ),
+              )
+            else ...[
+              const SizedBox(height: 8),
+              PageHeader(
+                title: 'Chat',
+                actions: [
+                  nova,
+                  if (widget.onOpenNotifications case final open?)
+                    BellButton(count: widget.unreadCount, onPressed: open),
+                ],
+              ),
+              const SizedBox(height: 12),
+            ],
+            ..._content(wide ? 24 : pageMargin(context)),
+          ],
+        ),
+      ),
+    );
+    if (!wide) return Scaffold(body: lista);
+    final aberta = _aberta;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Conversas e Grupos'),
-        actions: [
-          IconButton(
-            tooltip: 'Nova conversa privada',
-            icon: const Icon(Icons.person_add_alt_1_outlined),
-            onPressed: _showNewDmDialog,
+      body: Row(
+        children: [
+          SizedBox(width: 360, child: lista),
+          const VerticalDivider(width: 1, color: AppTheme.borderHairline),
+          Expanded(
+            child: aberta == null
+                ? const Center(
+                    child: Text(
+                      'Escolha uma conversa para ver as mensagens.',
+                      style: TextStyle(fontSize: 16, color: AppTheme.textMuted),
+                    ),
+                  )
+                : ChatRoom(
+                    key: ValueKey(aberta['id']),
+                    grupo: aberta,
+                    onRead: () {
+                      widget.onRead?.call();
+                      _load();
+                    },
+                    onLeft: () {
+                      setState(() => _aberta = null);
+                      _load();
+                    },
+                  ),
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _showCreateGroupDialog,
-        icon: const Icon(Icons.group_add_rounded),
-        label: const Text('Novo grupo'),
+    );
+  }
+
+  List<Widget> _content(double margin) {
+    final minhas = _minhas;
+    if (minhas == null) {
+      return [
+        if (_failed)
+          MessageState.error(
+            onRetry: () {
+              setState(() => _failed = false);
+              _load();
+            },
+          )
+        else
+          const Padding(
+            padding: EdgeInsets.all(48),
+            child: Center(child: CircularProgressIndicator()),
+          ),
+      ];
+    }
+    if (minhas.isEmpty && _abertos.isEmpty) {
+      return [
+        MessageState(
+          icon: Icons.chat_bubble_outline_rounded,
+          title: 'Nenhuma conversa ainda',
+          message: 'Fale com alguém do clube ou crie um grupo.',
+          action: 'Começar uma conversa',
+          onAction: _start,
+        ),
+      ];
+    }
+    final visiveis = minhas
+        .where(
+          (c) =>
+              _filter == _Filter.tudo || c.isDm == (_filter == _Filter.pessoas),
+        )
+        .toList();
+    final abertos = _filter == _Filter.pessoas ? const <Json>[] : _abertos;
+    return [
+      PillRow<_Filter>(
+        margin: margin,
+        options: const {
+          _Filter.tudo: 'Tudo',
+          _Filter.pessoas: 'Pessoas',
+          _Filter.grupos: 'Grupos',
+        },
+        selected: _filter,
+        onSelected: (f) => setState(() => _filter = f),
       ),
-      body: RefreshIndicator(
-        onRefresh: () async => _refresh(),
-        child: FutureBuilder(
-          future: _groupsFuture,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting &&
-                !snapshot.hasData) {
-              return const Center(child: CircularProgressIndicator());
-            }
-            if (snapshot.hasError) {
-              return Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Text(
-                    'Erro ao carregar conversas.\n'
-                    'Verifique se as migrations do chat já foram executadas no Supabase.\n\n'
-                    '${snapshot.error}',
-                    textAlign: TextAlign.center,
+      const SizedBox(height: 8),
+      if (visiveis.isEmpty)
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: margin, vertical: 16),
+          child: Text(
+            _filter == _Filter.pessoas
+                ? 'Você ainda não conversa com ninguém em particular.'
+                : 'Você ainda não está em um grupo.',
+            style: const TextStyle(fontSize: 15, color: AppTheme.textMuted),
+          ),
+        ),
+      for (final c in visiveis)
+        _ConversationTile(
+          conversation: c,
+          margin: margin,
+          selected: isWideLayout(context) && _aberta?['id'] == c.id,
+          onTap: () => _open(c.grupo),
+        ),
+      if (abertos.isNotEmpty) ...[
+        const SizedBox(height: 16),
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: margin),
+          child: Text(
+            'Grupos abertos do clube',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+        ),
+        const SizedBox(height: 4),
+        for (final g in abertos) _openGroup(g, margin),
+      ],
+    ];
+  }
+
+  Widget _openGroup(Json g, double margin) => Padding(
+    padding: EdgeInsets.symmetric(horizontal: margin, vertical: 8),
+    child: Row(
+      children: [
+        GroupIcon(grupo: g),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                (g['nome'] as String?) ?? 'Grupo',
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              if ((g['descricao'] as String?)?.isNotEmpty ?? false)
+                Text(
+                  g['descricao'] as String,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    color: AppTheme.textMuted,
                   ),
                 ),
-              );
-            }
+            ],
+          ),
+        ),
+        const SizedBox(width: 12),
+        OutlinedButton(
+          onPressed: () => _join(g),
+          style: secondaryButtonStyle,
+          child: const Text('Entrar'),
+        ),
+      ],
+    ),
+  );
+}
 
-            final data = snapshot.data!;
-            if (data.dms.isEmpty &&
-                data.meusGrupos.isEmpty &&
-                data.publicosDisponiveis.isEmpty) {
-              return ListView(
-                padding: const EdgeInsets.all(32),
+/// A capa da leitura conjunta ou um símbolo de grupo.
+class GroupIcon extends StatelessWidget {
+  const GroupIcon({super.key, required this.grupo, this.size = 48});
+
+  final Json grupo;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final saga = grupo['sagas'];
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(14),
+      child: SizedBox.square(
+        dimension: size,
+        child: saga is Map
+            ? FittedBox(
+                fit: BoxFit.cover,
+                child: SagaCover(saga: Json.from(saga), width: size, radius: 0),
+              )
+            : const ColoredBox(
+                color: AppTheme.surfaceElevated,
+                child: Icon(Icons.group_rounded, color: AppTheme.textMuted),
+              ),
+      ),
+    );
+  }
+}
+
+class _ConversationTile extends StatelessWidget {
+  const _ConversationTile({
+    required this.conversation,
+    required this.margin,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final Conversation conversation;
+  final double margin;
+  final bool selected;
+  final VoidCallback onTap;
+
+  String get _preview {
+    final m = conversation.lastMessage;
+    if (m == null) {
+      final sobre = (conversation.grupo['descricao'] as String?) ?? '';
+      return sobre.isEmpty ? 'Nenhuma mensagem ainda' : sobre;
+    }
+    final minha = m['usuario_id'] == ChatService().uid;
+    final nome = minha
+        ? 'Você'
+        : ((m['perfis'] as Map?)?['nome'] as String?) ?? 'Alguém';
+    final texto = (m['texto'] as String?) ?? '';
+    if (texto.isEmpty) {
+      final oQue = m['capitulo_id'] != null
+          ? 'uma edição'
+          : m['saga_id'] != null
+          ? 'uma saga'
+          : null;
+      return oQue == null ? '$nome escreveu' : '$nome indicou $oQue';
+    }
+    return conversation.isDm && !minha ? texto : '$nome: $texto';
+  }
+
+  String get _when {
+    final iso = conversation.lastMessage?['criado_em'] as String?;
+    final day = relativeDay(iso);
+    return day == 'hoje' ? clockTime(iso) : day;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final novas = conversation.unread;
+    return Material(
+      color: selected ? AppTheme.surfaceCard : Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: margin, vertical: 12),
+          child: Row(
+            children: [
+              if (conversation.isDm)
+                UserAvatar(
+                  name: conversation.name,
+                  avatarUrl: conversation.avatarUrl,
+                  radius: 24,
+                )
+              else
+                GroupIcon(grupo: conversation.grupo),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      conversation.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      _preview,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: novas > 0
+                            ? AppTheme.textPrimary
+                            : AppTheme.textMuted,
+                        fontWeight: novas > 0
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  const SizedBox(height: 48),
-                  Icon(
-                    Icons.forum_outlined,
-                    size: 56,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'Nenhuma conversa ainda.\nInicie uma conversa privada ou crie um grupo!',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: AppTheme.textMuted),
-                  ),
-                ],
-              );
-            }
-
-            return ListView(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
-              children: [
-                if (data.dms.isNotEmpty) ...[
                   Text(
-                    'Conversas Privadas',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
+                    _when,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: AppTheme.textMuted,
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  ...data.dms.map((dm) {
-                    final peerName =
-                        (dm['_dmPeerName'] as String?) ?? 'Conversa privada';
-                    final unread = (dm['_unread'] as int?) ?? 0;
-                    final lastMsg = dm['_lastMsg'] as Map<String, dynamic>?;
-                    return Card(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      child: ListTile(
-                        leading: CircleAvatar(
-                          backgroundColor: theme.colorScheme.primaryContainer,
-                          child: Text(
-                            peerName.isNotEmpty
-                                ? peerName[0].toUpperCase()
-                                : 'M',
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                        ),
-                        title: Text(
-                          peerName,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                        subtitle: Text(
-                          _previewText(lastMsg, 'Conversa privada 1-para-1'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: AppTheme.textMuted),
-                        ),
-                        trailing: unread > 0
-                            ? Badge.count(count: unread)
-                            : const Icon(Icons.chevron_right_rounded),
-                        onTap: () async {
-                          await Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => ChatRoomPage(grupo: dm),
-                            ),
-                          );
-                          _refresh();
-                        },
+                  const SizedBox(height: 4),
+                  if (novas > 0)
+                    Semantics(
+                      label: countLabel(
+                        novas,
+                        'mensagem nova',
+                        'mensagens novas',
                       ),
-                    );
-                  }),
-                  const SizedBox(height: 18),
-                ],
-                if (data.meusGrupos.isNotEmpty) ...[
-                  Text(
-                    'Meus Grupos',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  ...data.meusGrupos.map((g) {
-                    final privado = g['privado'] == true;
-                    final unread = (g['_unread'] as int?) ?? 0;
-                    final lastMsg = g['_lastMsg'] as Map<String, dynamic>?;
-                    return Card(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      child: ListTile(
-                        leading: CircleAvatar(
-                          backgroundColor: privado
-                              ? theme.colorScheme.secondaryContainer
-                              : theme.colorScheme.primaryContainer,
-                          child: Icon(
-                            privado ? Icons.lock_rounded : Icons.public_rounded,
-                            size: 20,
-                          ),
+                      excludeSemantics: true,
+                      child: Badge.count(
+                        count: novas,
+                        largeSize: 22,
+                        padding: const EdgeInsets.symmetric(horizontal: 7),
+                        textStyle: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
                         ),
-                        title: Text(
-                          (g['nome'] as String?) ?? 'Grupo',
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                        subtitle: Text(
-                          _previewText(lastMsg, g['descricao'] as String?),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: AppTheme.textMuted),
-                        ),
-                        trailing: unread > 0
-                            ? Badge.count(count: unread)
-                            : const Icon(Icons.chevron_right_rounded),
-                        onTap: () async {
-                          await Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => ChatRoomPage(grupo: g),
-                            ),
-                          );
-                          _refresh();
-                        },
+                        backgroundColor: AppTheme.textPrimary,
+                        textColor: AppTheme.bgInk,
                       ),
-                    );
-                  }),
-                  const SizedBox(height: 18),
+                    )
+                  else
+                    const SizedBox(height: 22),
                 ],
-                if (data.publicosDisponiveis.isNotEmpty) ...[
-                  Text(
-                    'Grupos Públicos Disponíveis',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  ...data.publicosDisponiveis.map((g) {
-                    final desc = (g['descricao'] as String?) ?? 'Grupo público';
-                    return Card(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      child: ListTile(
-                        leading: CircleAvatar(
-                          backgroundColor:
-                              theme.colorScheme.surfaceContainerHighest,
-                          child: const Icon(Icons.public_rounded, size: 20),
-                        ),
-                        title: Text(
-                          (g['nome'] as String?) ?? 'Grupo',
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                        subtitle: Text(
-                          desc,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: AppTheme.textMuted),
-                        ),
-                        trailing: FilledButton.tonal(
-                          onPressed: () => _joinPublicGroup(g),
-                          child: const Text('Entrar'),
-                        ),
-                      ),
-                    );
-                  }),
-                ],
-              ],
-            );
-          },
+              ),
+            ],
+          ),
         ),
       ),
     );

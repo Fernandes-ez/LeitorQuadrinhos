@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../shared/text_utils.dart';
 import '../../../shared/widgets/catalog_widgets.dart';
 import '../../../shared/widgets/confirm_dialog.dart';
 import '../../home/presentation/inicio_page.dart' show secondaryButtonStyle;
@@ -148,14 +149,6 @@ class DownloadsViewState extends State<DownloadsView> {
     return groups.values.toList();
   }
 
-  String _size(int bytes) {
-    final mb = bytes / (1024 * 1024);
-    if (mb >= 1024) {
-      return '${(mb / 1024).toStringAsFixed(1).replaceAll('.', ',')} GB';
-    }
-    return mb >= 1 ? '${mb.round()} MB' : 'menos de 1 MB';
-  }
-
   Future<void> _read(Json cap) async {
     await Navigator.of(
       context,
@@ -264,7 +257,7 @@ class DownloadsViewState extends State<DownloadsView> {
             children: [
               Expanded(
                 child: Text(
-                  '${_size(total)} neste aparelho',
+                  '${sizeLabel(total)} neste aparelho',
                   style: Theme.of(context).textTheme.titleLarge
                       ?.copyWith(fontSize: 20),
                 ),
@@ -298,7 +291,7 @@ class DownloadsViewState extends State<DownloadsView> {
         '${g.editions.length} edições'
       else if (g.saga != null)
         editionLabel(primeira),
-      _size(g.bytes),
+      sizeLabel(g.bytes),
     ].join(', ');
 
     return Padding(
@@ -383,7 +376,7 @@ class DownloadsViewState extends State<DownloadsView> {
                 ),
                 subtitle: Text(
                   [
-                    _size(e.bytes),
+                    sizeLabel(e.bytes),
                     if (_lidas?.contains(e.cap['id']) ?? false) 'lida',
                   ].join(', '),
                   style: const TextStyle(color: AppTheme.textMuted),

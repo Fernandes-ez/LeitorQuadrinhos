@@ -56,43 +56,48 @@ class _FeaturesOnboardingSheetState extends State<_FeaturesOnboardingSheet> {
 
   static const _slides = [
     _OnboardingSlide(
-      badge: 'PERFIL • ESTILO LETTERBOXD',
-      title: 'Top 4 Favoritos & Conquistas',
+      badge: 'PERFIL',
+      title: 'Sagas favoritas e conquistas',
       description:
-          'Escolha suas 4 sagas favoritas para fixar no topo do seu perfil público e desbloqueie 8 medalhas lendo, avaliando e interagindo no clube.',
-      whereToFind: 'Onde encontrar: aba Perfil → Top 4 Favoritos e Conquistas',
+          'Escolha até quatro sagas para mostrar no seu perfil e acompanhe '
+          'quanto falta para cada conquista.',
+      whereToFind: 'Fica em Perfil.',
       icon: Icons.star_rounded,
     ),
     _OnboardingSlide(
-      badge: 'CATÁLOGO • OPINIÕES',
-      title: 'Mini-Resenhas & Clima da Obra',
+      badge: 'SAGA',
+      title: 'Sua opinião',
       description:
-          'Além de curtir ou amar uma saga, agora você pode escrever uma mini-resenha e marcar o clima (Sombrio, Ação rápida, Plot twist...) para ajudar seus amigos.',
-      whereToFind: 'Onde encontrar: página da Saga → Escrever mini-resenha',
+          'Diga se amou, curtiu ou não curtiu, escreva o que achou e marque o '
+          'clima da história.',
+      whereToFind: 'Fica na página da saga, em Avaliar.',
       icon: Icons.rate_review_rounded,
     ),
     _OnboardingSlide(
-      badge: 'CHAT • LEITURA CONJUNTA',
-      title: 'Buddy Read em Grupos e DMs',
+      badge: 'CHAT',
+      title: 'Leitura conjunta',
       description:
-          'Vincule qualquer saga a um grupo ou conversa privada para acompanhar em tempo real em qual capítulo cada amigo está.',
-      whereToFind: 'Onde encontrar: dentro de qualquer Chat → ícone de livro no topo',
+          'Escolha uma saga para ler com um grupo ou uma pessoa e veja até '
+          'onde cada um já leu.',
+      whereToFind: 'Fica nas opções de cada conversa.',
       icon: Icons.menu_book_rounded,
     ),
     _OnboardingSlide(
-      badge: 'LEITOR • INTERAÇÃO',
-      title: 'Comentários no Fim & Notas nos Marcadores',
+      badge: 'LEITOR',
+      title: 'Comentários e marcadores',
       description:
-          'Ao chegar ao final do capítulo, veja os comentários mais curtidos e opine na hora. E ao salvar um marcador, adicione uma nota pessoal sobre aquela página.',
-      whereToFind: 'Onde encontrar: fim do capítulo no Leitor e Biblioteca → Momentos',
+          'No fim da edição, veja o que o clube comentou e responda. Ao marcar '
+          'uma página, dá para guardar uma nota.',
+      whereToFind: 'Os marcadores ficam na Biblioteca.',
       icon: Icons.bookmark_added_rounded,
     ),
     _OnboardingSlide(
-      badge: 'LEITOR • CONFORTO',
-      title: 'Modo Imersivo, RTL, Grade & Split',
+      badge: 'LEITOR',
+      title: 'Leitura do seu jeito',
       description:
-          'Toque nas laterais ou use os botões de volume no Android para virar páginas, ative leitura RTL para mangás, filtre a luz noturna e pule rápido pela grade de miniaturas.',
-      whereToFind: 'Onde encontrar: Leitor → ícone de Grade e Configurações (tune)',
+          'Vire a página tocando nas laterais ou com os botões de volume, '
+          'mude o sentido da leitura e diminua a luz à noite.',
+      whereToFind: 'Fica em Ajustes, dentro do leitor.',
       icon: Icons.tune_rounded,
     ),
   ];
@@ -179,7 +184,7 @@ class _FeaturesOnboardingSheetState extends State<_FeaturesOnboardingSheet> {
                               child: Text(
                                 s.badge,
                                 style: TextStyle(
-                                  fontSize: 11,
+                                  fontSize: 12,
                                   fontWeight: FontWeight.bold,
                                   letterSpacing: 0.8,
                                   color: theme.colorScheme.primary,
@@ -214,7 +219,7 @@ class _FeaturesOnboardingSheetState extends State<_FeaturesOnboardingSheet> {
                           child: Text(
                             s.whereToFind,
                             style: const TextStyle(
-                              fontSize: 11,
+                              fontSize: 12,
                               color: AppTheme.textMuted,
                             ),
                           ),

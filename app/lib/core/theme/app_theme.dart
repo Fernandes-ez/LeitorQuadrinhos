@@ -124,6 +124,15 @@ class AppTheme {
         backgroundColor: textPrimary,
         actionTextColor: bgInk,
       ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? bgInk : textMuted,
+        ),
+        trackColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? textPrimary : surfaceElevated,
+        ),
+        trackOutlineColor: const WidgetStatePropertyAll(Color(0xFF6B7390)),
+      ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: const Color(0xFF0F1117),
         surfaceTintColor: Colors.transparent,

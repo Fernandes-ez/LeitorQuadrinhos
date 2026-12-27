@@ -1,1115 +1,1138 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/theme/app_theme.dart';
-import '../../../shared/widgets/smart_cover.dart';
+import '../../../shared/text_utils.dart';
+import '../../../shared/widgets/catalog_widgets.dart';
 import '../../../shared/widgets/confirm_dialog.dart';
-import '../../catalog/presentation/saga_detail_page.dart';
-import '../../reader/presentation/reader_page.dart';
+import '../../../shared/widgets/message_field.dart';
+import '../../../shared/widgets/sheets.dart';
+import '../../../shared/widgets/user_avatar.dart';
+import '../../../shared/widgets/work_card.dart';
+import '../../catalog/presentation/saga_picker_page.dart';
+import '../../home/presentation/inicio_page.dart' show secondaryButtonStyle;
+import '../../library/data/library_service.dart' show LibraryService;
 import '../../profile/presentation/public_profile_page.dart';
-import 'chat_groups_page.dart';
+import '../../reader/presentation/edge_pull_layer.dart'
+    show editionLabel, editionTitle;
+import '../../reader/presentation/reader_page.dart';
+import '../data/chat_service.dart';
+import '../data/chat_timeline.dart';
+import 'chat_groups_page.dart' show GroupIcon;
+import 'people_picker.dart';
 
-/// Sala de chat em grupo estilo WhatsApp com swipe-to-reply e cards de sagas/capítulos.
-class ChatRoomPage extends StatefulWidget {
-  const ChatRoomPage({
-    super.key,
-    required this.grupo,
-  });
+/// Conversa em tela cheia, no celular.
+class ChatRoomPage extends StatelessWidget {
+  const ChatRoomPage({super.key, required this.grupo});
 
-  final Map<String, dynamic> grupo;
+  final Json grupo;
 
   @override
-  State<ChatRoomPage> createState() => _ChatRoomPageState();
+  Widget build(BuildContext context) => Scaffold(
+    body: ChatRoom(
+      grupo: grupo,
+      showBack: true,
+      onLeft: () => Navigator.of(context).pop(),
+    ),
+  );
 }
 
-class _ChatRoomPageState extends State<ChatRoomPage> {
+/// Mensagens de uma conversa ou grupo, com a leitura conjunta no topo.
+class ChatRoom extends StatefulWidget {
+  const ChatRoom({
+    super.key,
+    required this.grupo,
+    required this.onLeft,
+    this.onRead,
+    this.showBack = false,
+  });
+
+  final Json grupo;
+
+  /// A pessoa saiu do grupo.
+  final VoidCallback onLeft;
+
+  /// As mensagens foram marcadas como vistas.
+  final VoidCallback? onRead;
+  final bool showBack;
+
+  @override
+  State<ChatRoom> createState() => _ChatRoomState();
+}
+
+class _ChatRoomState extends State<ChatRoom> {
   final _client = Supabase.instance.client;
-  final _textController = TextEditingController();
-  final _scrollController = ScrollController();
+  final _service = ChatService();
+  final _texto = TextEditingController();
+  final _foco = FocusNode();
+  final _scroll = ScrollController();
 
-  final Map<String, String> _userNames = {};
-  final Map<String, Map<String, dynamic>> _sagasCache = {};
-  final Map<String, Map<String, dynamic>> _capitulosCache = {};
-  final Set<String> _fetchingIds = {};
+  StreamSubscription<List<Json>>? _stream;
+  Timer? _retry;
+  int _limit = 200;
 
-  Map<String, dynamic>? _replyingTo;
+  /// Da mais nova para a mais antiga; nula até a primeira resposta.
+  List<Json>? _messages;
+
+  /// Mensagens enviadas daqui, até chegarem pelo canal ao vivo.
+  final _sent = <String, Json>{};
+  final _deleted = <String>{};
+  bool _failed = false;
+
+  List<Json> _members = const [];
+  bool _membersLoaded = false;
+
+  /// Até quando a pessoa já tinha visto a conversa ao abrir.
+  String? _seenAt;
+  String? _firstNewId;
+  int _newCount = 0;
+  bool _newLineReady = false;
+  String? _lastMarkedId;
+
+  final _people = <String, Json>{};
+  final _sagas = <String, Json>{};
+  final _editions = <String, Json>{};
+  final _requested = <String>{};
+
+  SharedReading? _shared;
+  bool _sharedOpen = false;
+  Json? _replyingTo;
   bool _sending = false;
-  bool _isGroupAdmin = false;
+  bool _showJump = false;
 
-  String? _buddySagaId;
-  Map<String, dynamic>? _buddySaga;
-  List<Map<String, dynamic>> _buddyProgress = const [];
-
-  String get _grupoId => widget.grupo['id'] as String;
-  String get _currentUserId => _client.auth.currentUser?.id ?? '';
+  String get _id => widget.grupo['id'] as String;
+  bool get _isDm => widget.grupo['is_dm'] == true;
+  String get _uid => _service.uid;
+  bool get _isAdmin =>
+      _members.any((m) => m['usuario_id'] == _uid && m['papel'] == 'admin');
 
   @override
   void initState() {
     super.initState();
-    _buddySagaId = widget.grupo['buddy_saga_id'] as String?;
-    _markReadAndLoad();
-  }
-
-  Future<void> _markReadAndLoad() async {
-    _markAsRead();
-    _loadGroupRole();
-    _loadBuddyRead();
-  }
-
-  Future<void> _loadBuddyRead() async {
-    try {
-      final grp = await _client
-          .from('chat_grupos')
-          .select('buddy_saga_id, sagas(*, capitulos(drive_file_id))')
-          .eq('id', _grupoId)
-          .maybeSingle();
-      if (!mounted) return;
-      final sid = grp?['buddy_saga_id'] as String?;
-      if (sid == null) {
-        setState(() {
-          _buddySagaId = null;
-          _buddySaga = null;
-          _buddyProgress = const [];
-        });
-        return;
-      }
-      final prog = await _client.rpc(
-        'buddy_read_progresso',
-        params: {'p_grupo_id': _grupoId},
-      );
-      if (!mounted) return;
-      setState(() {
-        _buddySagaId = sid;
-        _buddySaga = grp?['sagas'] is Map
-            ? Map<String, dynamic>.from(grp!['sagas'] as Map)
-            : null;
-        _buddyProgress = (prog as List<dynamic>)
-            .map((e) => Map<String, dynamic>.from(e as Map))
-            .toList();
-      });
-    } catch (_) {}
-  }
-
-  Future<void> _pickBuddySaga() async {
-    final sagasRaw = await _client
-        .from('sagas')
-        .select('id, titulo')
-        .order('titulo', ascending: true)
-        .limit(200);
-    if (!mounted) return;
-    final sagas = (sagasRaw as List<dynamic>)
-        .map((e) => Map<String, dynamic>.from(e as Map))
-        .toList();
-
-    final picked = await showModalBottomSheet<String?>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Padding(
-              padding: EdgeInsets.all(14),
-              child: Text(
-                'Buddy Read • Leitura Conjunta',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-              ),
-            ),
-            if (_buddySagaId != null)
-              ListTile(
-                leading: const Icon(Icons.link_off_rounded),
-                title: const Text('Desvincular saga atual'),
-                onTap: () => Navigator.pop(ctx, ''),
-              ),
-            Flexible(
-              child: ListView.builder(
-                shrinkWrap: true,
-                itemCount: sagas.length,
-                itemBuilder: (_, i) {
-                  final s = sagas[i];
-                  return ListTile(
-                    leading: const Icon(Icons.menu_book_rounded),
-                    title: Text((s['titulo'] as String?) ?? 'Saga'),
-                    onTap: () => Navigator.pop(ctx, s['id'] as String),
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (picked == null || !mounted) return;
-    await _client.rpc('definir_buddy_saga', params: {
-      'p_grupo_id': _grupoId,
-      'p_saga_id': picked.isEmpty ? null : picked,
-    });
-    _loadBuddyRead();
+    _scroll.addListener(_onScroll);
+    _loadMembers();
+    _loadShared();
+    _subscribe();
   }
 
   @override
   void dispose() {
-    _textController.dispose();
-    _scrollController.dispose();
+    _retry?.cancel();
+    _stream?.cancel();
+    _texto.dispose();
+    _foco.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
-  Future<void> _loadGroupRole() async {
-    if (_currentUserId.isEmpty) return;
-    try {
-      final row = await _client
-          .from('chat_membros')
-          .select('papel')
-          .eq('grupo_id', _grupoId)
-          .eq('usuario_id', _currentUserId)
-          .maybeSingle();
-      if (mounted && row?['papel'] == 'admin') {
-        setState(() => _isGroupAdmin = true);
-      }
-    } catch (_) {}
+  void _subscribe() {
+    _retry?.cancel();
+    _stream?.cancel();
+    _stream = _service
+        .watch(_id, limit: _limit)
+        .listen(
+          _onMessages,
+          onError: (Object _) {
+            if (!mounted) return;
+            setState(() => _failed = _messages == null);
+            _stream?.cancel();
+            _retry = Timer(const Duration(seconds: 15), _subscribe);
+          },
+        );
   }
 
-  Future<void> _markAsRead() async {
-    if (_currentUserId.isEmpty) return;
-    try {
-      await _client
-          .from('chat_membros')
-          .update({'ultimo_acesso_em': DateTime.now().toUtc().toIso8601String()})
-          .eq('grupo_id', _grupoId)
-          .eq('usuario_id', _currentUserId);
-    } catch (_) {}
+  void _onMessages(List<Json> rows) {
+    if (!mounted) return;
+    final ids = {for (final m in rows) m['id']};
+    _sent.removeWhere((id, _) => ids.contains(id));
+    final todas =
+        [
+          ..._sent.values,
+          ...rows,
+        ].where((m) => !_deleted.contains(m['id'])).toList()..sort(
+          (a, b) =>
+              (b['criado_em'] as String).compareTo(a['criado_em'] as String),
+        );
+    setState(() {
+      _messages = todas;
+      _failed = false;
+    });
+    _markNewLine();
+    _loadDetails(todas);
+    final ultima = todas.firstOrNull?['id'] as String?;
+    if (_membersLoaded && ultima != _lastMarkedId) _markRead(ultima);
   }
 
-  void _hydrateMetadata(List<Map<String, dynamic>> messages) {
-    final missingUsers = <String>{};
-    final missingSagas = <String>{};
-    final missingCaps = <String>{};
+  Future<void> _markRead(String? ultima) async {
+    _lastMarkedId = ultima;
+    try {
+      await _service.markRead(_id);
+      if (mounted) widget.onRead?.call();
+    } catch (_) {
+      // Só o contador de novas fica atrasado.
+    }
+  }
 
-    for (final m in messages) {
-      final uid = m['usuario_id'] as String?;
-      if (uid != null &&
-          !_userNames.containsKey(uid) &&
-          !_fetchingIds.contains('u_$uid')) {
-        missingUsers.add(uid);
-      }
-      final sid = m['saga_id'] as String?;
-      if (sid != null &&
-          !_sagasCache.containsKey(sid) &&
-          !_fetchingIds.contains('s_$sid')) {
-        missingSagas.add(sid);
-      }
-      final cid = m['capitulo_id'] as String?;
-      if (cid != null &&
-          !_capitulosCache.containsKey(cid) &&
-          !_fetchingIds.contains('c_$cid')) {
-        missingCaps.add(cid);
-      }
-    }
-
-    if (missingUsers.isEmpty && missingSagas.isEmpty && missingCaps.isEmpty) {
-      return;
-    }
-
-    for (final id in missingUsers) {
-      _fetchingIds.add('u_$id');
-    }
-    for (final id in missingSagas) {
-      _fetchingIds.add('s_$id');
-    }
-    for (final id in missingCaps) {
-      _fetchingIds.add('c_$id');
-    }
-
-    Future(() async {
-      var changed = false;
-      if (missingUsers.isNotEmpty) {
-        final rows = await _client
-            .from('perfis')
-            .select('id, nome')
-            .inFilter('id', missingUsers.toList());
-        for (final r in rows as List<dynamic>) {
-          final map = r as Map;
-          _userNames[map['id'] as String] =
-              (map['nome'] as String?) ?? 'Membro';
-          changed = true;
-        }
-      }
-      if (missingSagas.isNotEmpty) {
-        final rows = await _client
-            .from('sagas')
-            .select('*, capitulos(drive_file_id)')
-            .inFilter('id', missingSagas.toList());
-        for (final r in rows as List<dynamic>) {
-          final map = Map<String, dynamic>.from(r as Map);
-          _sagasCache[map['id'] as String] = map;
-          changed = true;
-        }
-      }
-      if (missingCaps.isNotEmpty) {
-        final rows = await _client
-            .from('capitulos')
-            .select('*, sagas(*, capitulos(drive_file_id))')
-            .inFilter('id', missingCaps.toList());
-        for (final r in rows as List<dynamic>) {
-          final map = Map<String, dynamic>.from(r as Map);
-          _capitulosCache[map['id'] as String] = map;
-          changed = true;
-        }
-      }
-      if (changed && mounted) setState(() {});
+  /// A linha de novas é decidida uma vez, ao abrir, e não anda depois.
+  void _markNewLine() {
+    final messages = _messages;
+    if (_newLineReady || messages == null || !_membersLoaded) return;
+    _newLineReady = true;
+    final visto = DateTime.tryParse(_seenAt ?? '');
+    if (visto == null) return;
+    final novas = messages
+        .where(
+          (m) =>
+              m['usuario_id'] != _uid &&
+              DateTime.parse(m['criado_em'] as String).isAfter(visto),
+        )
+        .toList();
+    if (novas.isEmpty) return;
+    setState(() {
+      _firstNewId = novas.last['id'] as String;
+      _newCount = novas.length;
     });
   }
 
-  Future<void> _sendMessage({
-    String? sagaId,
-    String? capituloId,
-  }) async {
-    final text = _textController.text.trim();
-    if (text.isEmpty && sagaId == null && capituloId == null) return;
-    if (_sending || _currentUserId.isEmpty) return;
+  Future<void> _loadMembers() async {
+    try {
+      final rows = await _service.loadMembers(_id);
+      if (!mounted) return;
+      setState(() {
+        _members = rows;
+        for (final m in rows) {
+          _people[m['usuario_id'] as String] = Json.from(
+            (m['perfis'] as Map?) ?? const {},
+          );
+        }
+        if (!_membersLoaded) {
+          _seenAt =
+              rows
+                      .where((m) => m['usuario_id'] == _uid)
+                      .firstOrNull?['ultimo_acesso_em']
+                  as String?;
+        }
+      });
+    } catch (_) {
+      // Os nomes também chegam com as mensagens.
+    }
+    if (!mounted) return;
+    _membersLoaded = true;
+    _markNewLine();
+    if (_messages case final m?) _markRead(m.firstOrNull?['id'] as String?);
+  }
 
-    setState(() => _sending = true);
-    final replyId = _replyingTo?['id'] as String?;
+  Future<void> _loadShared() async {
+    try {
+      final shared = await _service.loadSharedReading(_id);
+      if (mounted) setState(() => _shared = shared);
+    } catch (_) {
+      // Sem a leitura conjunta, a conversa continua.
+    }
+  }
+
+  /// Busca nomes, sagas e edições citadas que ainda não conhece.
+  Future<void> _loadDetails(List<Json> messages) async {
+    Set<String> faltam(String key, Map<String, Json> known) => {
+      for (final m in messages)
+        if (m[key] case final String id
+            when !known.containsKey(id) && _requested.add('$key $id'))
+          id,
+    };
+    final pessoas = faltam('usuario_id', _people);
+    final sagas = faltam('saga_id', _sagas);
+    final edicoes = faltam('capitulo_id', _editions);
+    Future<void> busca(
+      String tabela,
+      String campos,
+      Set<String> ids,
+      Map<String, Json> destino,
+    ) async {
+      if (ids.isEmpty) return;
+      final rows = await _client
+          .from(tabela)
+          .select(campos)
+          .inFilter('id', ids.toList());
+      for (final r in rows) {
+        destino[r['id'] as String] = r;
+      }
+    }
 
     try {
-      await _client.from('chat_mensagens').insert({
-        'grupo_id': _grupoId,
-        'usuario_id': _currentUserId,
-        'texto': text.isEmpty ? null : text,
-        'saga_id': sagaId,
-        'capitulo_id': capituloId,
-        'reply_to_id': replyId,
-      });
-      _textController.clear();
-      if (mounted) {
-        setState(() => _replyingTo = null);
-        if (_scrollController.hasClients) _scrollController.jumpTo(0);
+      await Future.wait([
+        busca('perfis', 'id, nome, avatar_url', pessoas, _people),
+        busca('sagas', '*, capitulos(drive_file_id)', sagas, _sagas),
+        busca('capitulos', '*, sagas(*)', edicoes, _editions),
+      ]);
+      if (mounted) setState(() {});
+    } catch (_) {
+      // Tenta de novo na próxima mensagem.
+      _requested.removeAll([
+        for (final id in pessoas) 'usuario_id $id',
+        for (final id in sagas) 'saga_id $id',
+        for (final id in edicoes) 'capitulo_id $id',
+      ]);
+    }
+  }
+
+  void _onScroll() {
+    final longe = _scroll.offset > 400;
+    if (longe != _showJump) setState(() => _showJump = longe);
+    final total = _messages?.length ?? 0;
+    if (total >= _limit &&
+        _scroll.offset > _scroll.position.maxScrollExtent - 300) {
+      _limit += 200;
+      _subscribe();
+    }
+  }
+
+  Future<void> _send({Json? saga, Json? edicao}) async {
+    final texto = _texto.text.trim();
+    if (_sending || (texto.isEmpty && saga == null)) return;
+    setState(() => _sending = true);
+    try {
+      final nova = await _service.send(
+        _id,
+        texto: texto.isEmpty ? null : texto,
+        sagaId: saga?['id'] as String?,
+        capituloId: edicao?['id'] as String?,
+        replyToId: _replyingTo?['id'] as String?,
+      );
+      if (!mounted) return;
+      _texto.clear();
+      _replyingTo = null;
+      if (!(_messages ?? const []).any((m) => m['id'] == nova['id'])) {
+        _sent[nova['id'] as String] = nova;
       }
-      _markAsRead();
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Erro ao enviar: $e')),
-        );
-      }
+      _onMessages([
+        for (final m in _messages ?? const <Json>[])
+          if (!_sent.containsKey(m['id'])) m,
+      ]);
+      if (_scroll.hasClients) _scroll.jumpTo(0);
+    } catch (_) {
+      if (mounted) showMessage(context, 'Não deu para enviar. Tente de novo.');
     } finally {
       if (mounted) setState(() => _sending = false);
     }
   }
 
-  Future<void> _deleteMessage(String msgId) async {
-    try {
-      await _client.from('chat_mensagens').delete().eq('id', msgId);
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Não foi possível apagar: $e')),
-        );
-      }
-    }
-  }
-
-  Future<void> _showShareCatalogSheet() async {
-    final searchCtrl = TextEditingController();
-    List<Map<String, dynamic>> sagas = const [];
-    var loading = true;
-
-    Future<List<Map<String, dynamic>>> fetchSagas(String query) async {
-      var q = _client.from('sagas').select('id, titulo, autor, capa_drive_id');
-      if (query.trim().isNotEmpty) {
-        q = q.ilike('titulo', '%${query.trim()}%');
-      }
-      final rows = await q.order('titulo', ascending: true).limit(20);
-      return (rows as List<dynamic>)
-          .map((e) => Map<String, dynamic>.from(e as Map))
-          .toList();
-    }
-
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) {
-          if (loading) {
-            fetchSagas('').then((list) {
-              if (ctx.mounted) {
-                setSheetState(() {
-                  sagas = list;
-                  loading = false;
-                });
-              }
-            });
-          }
-          return DraggableScrollableSheet(
-            expand: false,
-            initialChildSize: 0.7,
-            maxChildSize: 0.9,
-            builder: (_, scrollCtrl) => Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                  child: TextField(
-                    controller: searchCtrl,
-                    decoration: const InputDecoration(
-                      hintText: 'Buscar saga para indicar...',
-                      prefixIcon: Icon(Icons.search_rounded),
-                    ),
-                    onChanged: (val) async {
-                      final list = await fetchSagas(val);
-                      if (ctx.mounted) {
-                        setSheetState(() => sagas = list);
-                      }
-                    },
-                  ),
-                ),
-                Expanded(
-                  child: loading
-                      ? const Center(child: CircularProgressIndicator())
-                      : ListView.builder(
-                          controller: scrollCtrl,
-                          itemCount: sagas.length,
-                          itemBuilder: (_, i) {
-                            final s = sagas[i];
-                            return ListTile(
-                              leading: SizedBox(
-                                width: 38,
-                                height: 54,
-                                child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(6),
-                                  child: SmartCover(
-                                    imageDriveId: s['capa_drive_id'] as String?,
-                                  ),
-                                ),
-                              ),
-                              title: Text((s['titulo'] as String?) ?? 'Saga'),
-                              subtitle: Text((s['autor'] as String?) ?? ''),
-                              trailing: TextButton(
-                                onPressed: () {
-                                  Navigator.of(ctx).pop();
-                                  _sendMessage(sagaId: s['id'] as String);
-                                },
-                                child: const Text('Enviar'),
-                              ),
-                              onTap: () async {
-                                Navigator.of(ctx).pop();
-                                await _pickChapterOrSendSaga(s);
-                              },
-                            );
-                          },
-                        ),
-                ),
-              ],
-            ),
-          );
-        },
-      ),
+  Future<void> _delete(Json m) async {
+    final ok = await confirmAction(
+      context,
+      title: 'Apagar para todos?',
+      message: 'A mensagem some da conversa para todas as pessoas.',
+      confirmLabel: 'Apagar',
     );
-    searchCtrl.dispose();
+    if (!ok) return;
+    try {
+      await _service.deleteMessage(m['id'] as String);
+      _deleted.add(m['id'] as String);
+      _sent.remove(m['id']);
+      if (mounted) setState(() => _messages?.removeWhere((x) => x == m));
+    } catch (_) {
+      if (mounted) showMessage(context, 'Não deu para apagar. Tente de novo.');
+    }
   }
 
-  Future<void> _pickChapterOrSendSaga(Map<String, dynamic> saga) async {
-    final rows = await _client
-        .from('capitulos')
-        .select('id, numero, titulo')
-        .eq('saga_id', saga['id'] as String)
-        .order('numero', ascending: true);
-    final caps = (rows as List<dynamic>)
-        .map((e) => Map<String, dynamic>.from(e as Map))
-        .toList();
-    if (!mounted) return;
+  void _reply(Json m) {
+    setState(() => _replyingTo = m);
+    _foco.requestFocus();
+  }
 
-    await showModalBottomSheet<void>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        top: false,
+  String _name(String? id) => id == _uid
+      ? 'Você'
+      : (_people[id]?['nome'] as String?) ??
+            (_isDm ? widget.grupo['_dmPeerName'] as String? : null) ??
+            'Membro';
+
+  void _openProfile(String id) => Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => PublicProfilePage(userId: id, initialName: _name(id)),
+    ),
+  );
+
+  /// O que a mensagem diz, em uma linha.
+  String _summary(Json m) {
+    final texto = (m['texto'] as String?) ?? '';
+    if (texto.isNotEmpty) return texto;
+    final edicao = _editions[m['capitulo_id']];
+    final saga = edicao?['sagas'] as Map? ?? _sagas[m['saga_id']];
+    return [
+      (saga?['titulo'] as String?) ?? 'Indicação',
+      if (edicao != null) editionLabel(edicao).toLowerCase(),
+    ].join(', ');
+  }
+
+  void _showMenu(Json m) {
+    final autor = m['usuario_id'] as String;
+    final minha = autor == _uid;
+    final texto = (m['texto'] as String?) ?? '';
+    showActionSheet(
+      context,
+      header: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: AppTheme.surfaceElevated,
+          borderRadius: BorderRadius.circular(14),
+        ),
         child: Column(
-          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            ListTile(
-              leading: const Icon(Icons.menu_book_rounded),
-              title: Text('Indicar a saga "${saga['titulo']}"'),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                _sendMessage(sagaId: saga['id'] as String);
-              },
+            Text(
+              _name(autor),
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
             ),
-            if (caps.isNotEmpty) ...[
-              const Divider(height: 1),
-              Flexible(
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: caps.length,
-                  itemBuilder: (_, i) {
-                    final c = caps[i];
-                    return ListTile(
-                      dense: true,
-                      leading: const Icon(Icons.bookmark_outline_rounded),
-                      title: Text(
-                        'Capítulo #${c['numero']}'
-                        '${(c['titulo'] as String?)?.isNotEmpty == true ? ' • ${c['titulo']}' : ''}',
-                      ),
-                      onTap: () {
-                        Navigator.of(ctx).pop();
-                        _sendMessage(
-                          sagaId: saga['id'] as String,
-                          capituloId: c['id'] as String,
-                        );
-                      },
-                    );
-                  },
-                ),
-              ),
-            ],
+            Text(
+              _summary(m),
+              maxLines: 4,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 16, height: 1.4),
+            ),
           ],
         ),
       ),
+      actions: [
+        (
+          icon: Icons.reply_rounded,
+          label: 'Responder',
+          detail: null,
+          onTap: () => _reply(m),
+        ),
+        if (texto.isNotEmpty)
+          (
+            icon: Icons.copy_rounded,
+            label: 'Copiar o texto',
+            detail: null,
+            onTap: () async {
+              await Clipboard.setData(ClipboardData(text: texto));
+              if (mounted) showMessage(context, 'Texto copiado.');
+            },
+          ),
+        if (!minha)
+          (
+            icon: Icons.person_outline_rounded,
+            label: 'Ver o perfil de ${_name(autor)}',
+            detail: null,
+            onTap: () => _openProfile(autor),
+          ),
+        if (minha || (_isAdmin && !_isDm))
+          (
+            icon: Icons.delete_outline_rounded,
+            label: 'Apagar para todos',
+            detail: null,
+            onTap: () => _delete(m),
+          ),
+      ],
     );
   }
 
-  Future<void> _showMembersSheet() async {
-    final rows = await _client
-        .from('chat_membros')
-        .select('usuario_id, papel, perfis(id, nome)')
-        .eq('grupo_id', _grupoId);
-    final members = (rows as List<dynamic>)
-        .map((e) => Map<String, dynamic>.from(e as Map))
-        .toList();
-    if (!mounted) return;
+  Future<void> _recommend() async {
+    final saga = await pickSaga(context, title: 'Indicar uma saga');
+    if (saga == null || !mounted) return;
+    final edicoes = LibraryService()
+        .loadChapters([saga['id'] as String])
+        .then(
+          (l) => l
+            ..sort(
+              (a, b) => (a['numero'] as num).compareTo(b['numero'] as num),
+            ),
+        );
+    edicoes.ignore();
+    // Vazio quer dizer a saga toda.
+    final escolha = await showAppSheet<Json>(
+      context,
+      builder: (ctx) => _EditionSheet(saga: saga, edicoes: edicoes),
+    );
+    if (escolha == null || !mounted) return;
+    _sagas[saga['id'] as String] ??= saga;
+    await _send(saga: saga, edicao: escolha.isEmpty ? null : escolha);
+  }
 
-    await showModalBottomSheet<void>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Membros (${members.length})',
-                      style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.bold,
-                          ),
-                    ),
-                  ),
-                  TextButton.icon(
-                    onPressed: () {
-                      Navigator.of(ctx).pop();
-                      _showAddMemberDialog(
-                        members
-                            .map((m) => m['usuario_id'] as String)
-                            .toSet(),
-                      );
-                    },
-                    icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
-                    label: Text(_isGroupAdmin ? 'Adicionar' : 'Add mútuos'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Flexible(
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: members.length,
-                  itemBuilder: (_, i) {
-                    final m = members[i];
-                    final perfil = m['perfis'] as Map<String, dynamic>?;
-                    final uid = m['usuario_id'] as String;
-                    final nome = (perfil?['nome'] as String?) ?? 'Membro';
-                    final isAdmin = m['papel'] == 'admin';
-                    return ListTile(
-                      dense: true,
-                      leading: CircleAvatar(
-                        radius: 16,
-                        child: Text(
-                          nome.isNotEmpty ? nome[0].toUpperCase() : 'M',
-                        ),
-                      ),
-                      title: Text('$nome${isAdmin ? ' (Admin)' : ''}'),
-                      onTap: () {
-                        Navigator.of(ctx).pop();
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => PublicProfilePage(
-                              userId: uid,
-                              initialName: nome,
-                            ),
-                          ),
-                        );
-                      },
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: () async {
-                  Navigator.of(ctx).pop();
-                  final ok = await confirmAction(
-                    context,
-                    title: 'Sair do grupo?',
-                    message: 'Você deixa de receber as mensagens deste grupo.',
-                    confirmLabel: 'Sair',
-                  );
-                  if (!ok) return;
-                  await _client
-                      .from('chat_membros')
-                      .delete()
-                      .eq('grupo_id', _grupoId)
-                      .eq('usuario_id', _currentUserId);
-                  if (mounted) Navigator.of(context).pop();
-                },
-                icon: const Icon(Icons.exit_to_app_rounded),
-                label: const Text('Sair do grupo'),
-              ),
-            ],
-          ),
+  Future<void> _chooseShared() async {
+    final saga = await pickSaga(context, title: 'Ler qual saga juntos?');
+    if (saga != null) await _setShared(saga['id'] as String);
+  }
+
+  Future<void> _setShared(String? sagaId) async {
+    try {
+      await _service.setSharedReading(_id, sagaId);
+      if (mounted && sagaId == null) setState(() => _shared = null);
+      await _loadShared();
+    } catch (_) {
+      if (mounted) showMessage(context, 'Não deu para salvar. Tente de novo.');
+    }
+  }
+
+  void _sharedOptions() => showActionSheet(
+    context,
+    title: 'Leitura conjunta',
+    actions: [
+      (
+        icon: Icons.menu_book_rounded,
+        label: 'Ver a saga',
+        detail: null,
+        onTap: () => openSaga(context, _shared!.saga),
+      ),
+      (
+        icon: Icons.swap_horiz_rounded,
+        label: 'Trocar a saga',
+        detail: null,
+        onTap: _chooseShared,
+      ),
+      (
+        icon: Icons.close_rounded,
+        label: 'Encerrar a leitura conjunta',
+        detail: 'O progresso de cada um continua guardado',
+        onTap: () => _setShared(null),
+      ),
+    ],
+  );
+
+  void _showMembers() => showAppSheet<void>(
+    context,
+    builder: (ctx) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          countLabel(_members.length, 'pessoa', 'pessoas'),
+          style: Theme.of(ctx).textTheme.titleLarge,
         ),
+        const SizedBox(height: 8),
+        for (final m in _members)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            minTileHeight: 56,
+            leading: UserAvatar(
+              name: _name(m['usuario_id'] as String),
+              avatarUrl: (m['perfis'] as Map?)?['avatar_url'] as String?,
+            ),
+            title: Text(_name(m['usuario_id'] as String)),
+            subtitle: m['papel'] == 'admin'
+                ? const Text(
+                    'Cuida do grupo',
+                    style: TextStyle(color: AppTheme.textMuted),
+                  )
+                : null,
+            onTap: () {
+              Navigator.pop(ctx);
+              _openProfile(m['usuario_id'] as String);
+            },
+          ),
+      ],
+    ),
+  );
+
+  Future<void> _invite() async {
+    final dentro = {for (final m in _members) m['usuario_id']};
+    final admin = _isAdmin;
+    final pessoa = await showAppSheet<Json>(
+      context,
+      builder: (ctx) => PeopleSheet(
+        title: 'Chamar quem?',
+        where: (p) =>
+            !dentro.contains(p['id']) && (admin || p['_mutual'] == true),
+        emptyMessage: admin
+            ? 'Todas as pessoas do clube já estão aqui.'
+            : 'Você pode chamar quem segue você de volta. Não há ninguém '
+                  'assim fora do grupo.',
+        onPick: (p) => Navigator.pop(ctx, p),
       ),
     );
+    if (pessoa == null) return;
+    try {
+      await _service.addMembers(_id, [pessoa['id'] as String]);
+      if (!mounted) return;
+      showMessage(context, '${pessoa['nome']} entrou no grupo.');
+      await _loadMembers();
+    } catch (_) {
+      if (mounted) showMessage(context, 'Não deu para chamar. Tente de novo.');
+    }
   }
 
-  Future<void> _showAddMemberDialog(Set<String> existingIds) async {
-    final results = await Future.wait<dynamic>([
-      _client
-          .from('perfis')
-          .select('id, nome')
-          .eq('ativo', true)
-          .order('nome', ascending: true),
-      ChatGroupsPage.fetchMutualFollowerIds(),
-    ]);
-    final mutuals = results[1] as Set<String>;
-    final candidates = (results[0] as List<dynamic>)
-        .map((e) => Map<String, dynamic>.from(e as Map))
-        .where((p) {
-          final id = p['id'] as String;
-          if (existingIds.contains(id)) return false;
-          return _isGroupAdmin || mutuals.contains(id);
-        })
-        .toList();
-    candidates.sort((a, b) {
-      final am = mutuals.contains(a['id']) ? 0 : 1;
-      final bm = mutuals.contains(b['id']) ? 0 : 1;
-      if (am != bm) return am.compareTo(bm);
-      return ((a['nome'] as String?) ?? '')
-          .compareTo((b['nome'] as String?) ?? '');
-    });
-    if (!mounted) return;
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(
-          _isGroupAdmin
-              ? 'Adicionar ao grupo'
-              : 'Adicionar amigos mútuos',
-        ),
-        content: candidates.isEmpty
-            ? Text(
-                _isGroupAdmin
-                    ? 'Todos os membros ativos já estão neste grupo.'
-                    : 'Nenhum amigo mútuo disponível para adicionar.',
-              )
-            : SizedBox(
-                width: 320,
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: candidates.length,
-                  itemBuilder: (_, i) {
-                    final p = candidates[i];
-                    final isMutual = mutuals.contains(p['id']);
-                    return ListTile(
-                      title: Text((p['nome'] as String?) ?? 'Membro'),
-                      subtitle: isMutual
-                          ? const Text(
-                              'Seguem mutuamente',
-                              style: TextStyle(fontSize: 11),
-                            )
-                          : null,
-                      trailing: const Icon(Icons.add_rounded),
-                      onTap: () async {
-                        await _client.from('chat_membros').insert({
-                          'grupo_id': _grupoId,
-                          'usuario_id': p['id'],
-                          'papel': 'membro',
-                        });
-                        if (ctx.mounted) Navigator.of(ctx).pop();
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('${p['nome']} adicionado!'),
-                            ),
-                          );
-                        }
-                      },
-                    );
-                  },
-                ),
-              ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Fechar'),
-          ),
-        ],
-      ),
+  Future<void> _leave() async {
+    final ok = await confirmAction(
+      context,
+      title: 'Sair do grupo?',
+      message: 'Você deixa de ver as mensagens deste grupo.',
+      confirmLabel: 'Sair',
     );
+    if (!ok) return;
+    try {
+      await _service.leave(_id);
+      if (mounted) widget.onLeft();
+    } catch (_) {
+      if (mounted) showMessage(context, 'Não deu para sair. Tente de novo.');
+    }
   }
 
-  String _formatTime(String? iso) {
-    final dt = iso == null ? null : DateTime.tryParse(iso)?.toLocal();
-    if (dt == null) return '';
-    final h = dt.hour.toString().padLeft(2, '0');
-    final m = dt.minute.toString().padLeft(2, '0');
-    return '$h:$m';
-  }
+  void _options() => showActionSheet(
+    context,
+    title: _title,
+    actions: [
+      if (_shared == null)
+        (
+          icon: Icons.menu_book_rounded,
+          label: 'Começar uma leitura conjunta',
+          detail: 'Todos veem até onde cada um leu',
+          onTap: _chooseShared,
+        )
+      else
+        (
+          icon: Icons.menu_book_rounded,
+          label: 'Trocar ou encerrar a leitura conjunta',
+          detail: null,
+          onTap: _sharedOptions,
+        ),
+      if (_isDm) ...[
+        if (widget.grupo['_dmPeerId'] case final String id)
+          (
+            icon: Icons.person_outline_rounded,
+            label: 'Ver o perfil',
+            detail: null,
+            onTap: () => _openProfile(id),
+          ),
+      ] else ...[
+        (
+          icon: Icons.group_outlined,
+          label: 'Ver as pessoas',
+          detail: null,
+          onTap: _showMembers,
+        ),
+        (
+          icon: Icons.person_add_alt_1_outlined,
+          label: 'Chamar alguém',
+          detail: null,
+          onTap: _invite,
+        ),
+        (
+          icon: Icons.logout_rounded,
+          label: 'Sair do grupo',
+          detail: null,
+          onTap: _leave,
+        ),
+      ],
+    ],
+  );
 
-  String _replySnippet(Map<String, dynamic> msg) {
-    final texto = (msg['texto'] as String?) ?? '';
-    if (texto.isNotEmpty) return texto;
-    final cid = msg['capitulo_id'] as String?;
-    if (cid != null) {
-      final cap = _capitulosCache[cid];
-      return cap != null ? 'Capítulo #${cap['numero']}' : 'Capítulo indicado';
-    }
-    final sid = msg['saga_id'] as String?;
-    if (sid != null) {
-      final saga = _sagasCache[sid];
-      return (saga?['titulo'] as String?) ?? 'Saga indicada';
-    }
-    return 'Mensagem';
+  String get _title => _isDm
+      ? (widget.grupo['_dmPeerName'] as String?) ?? 'Conversa'
+      : (widget.grupo['nome'] as String?) ?? 'Grupo';
+
+  String get _subtitle {
+    if (_isDm) return 'Só vocês dois veem';
+    final outros = [
+      for (final m in _members)
+        if (m['usuario_id'] != _uid)
+          _name(m['usuario_id'] as String).split(' ').first,
+    ];
+    if (_members.isEmpty) return 'Grupo';
+    if (outros.length <= 3) return joinNames([...outros, 'você']);
+    return '${outros.take(2).join(', ')} e mais ${outros.length - 1}';
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDm = widget.grupo['is_dm'] == true;
-    final dmPeerId = widget.grupo['_dmPeerId'] as String?;
-    final dmPeerName = widget.grupo['_dmPeerName'] as String?;
-    final nomeGrupo = isDm
-        ? (dmPeerName ?? 'Conversa privada')
-        : ((widget.grupo['nome'] as String?) ?? 'Grupo');
-
-    return Scaffold(
-      appBar: AppBar(
-        title: GestureDetector(
-          onTap: (isDm && dmPeerId != null)
-              ? () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => PublicProfilePage(
-                        userId: dmPeerId,
-                        initialName: dmPeerName,
-                      ),
-                    ),
-                  )
-              : null,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    return Column(
+      children: [
+        _header(),
+        if (_shared case final s?) _sharedBar(s),
+        Expanded(
+          child: Stack(
             children: [
-              Text(nomeGrupo, overflow: TextOverflow.ellipsis),
-              Text(
-                isDm
-                    ? 'Conversa privada'
-                    : (widget.grupo['privado'] == true
-                        ? 'Grupo privado'
-                        : 'Grupo público'),
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: AppTheme.textMuted,
+              Positioned.fill(child: _list()),
+              if (_showJump)
+                Positioned(
+                  right: 14,
+                  bottom: 12,
+                  child: IconButton(
+                    tooltip: 'Ir para a mensagem mais nova',
+                    onPressed: () => _scroll.animateTo(
+                      0,
+                      duration: const Duration(milliseconds: 250),
+                      curve: Curves.easeOut,
+                    ),
+                    style: IconButton.styleFrom(
+                      backgroundColor: AppTheme.surfaceElevated,
+                      minimumSize: const Size(48, 48),
+                    ),
+                    icon: const Icon(Icons.keyboard_arrow_down_rounded),
+                  ),
                 ),
-              ),
             ],
           ),
         ),
-        actions: [
-          IconButton(
-            tooltip: 'Leitura Conjunta (Buddy Read)',
-            icon: Icon(
-              Icons.menu_book_rounded,
-              color: _buddySagaId != null ? theme.colorScheme.primary : null,
-            ),
-            onPressed: _pickBuddySaga,
+        if (_replyingTo case final m?) _replyBar(m),
+        MessageField(
+          controller: _texto,
+          focusNode: _foco,
+          hint: 'Mensagem',
+          sending: _sending,
+          onSend: _send,
+          leading: IconButton(
+            tooltip: 'Indicar uma saga ou edição',
+            icon: const Icon(Icons.add_rounded, size: 26),
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            onPressed: _sending ? null : _recommend,
           ),
-          if (!isDm)
-            IconButton(
-              tooltip: 'Membros do grupo',
-              icon: const Icon(Icons.group_outlined),
-              onPressed: _showMembersSheet,
-            ),
-        ],
-      ),
-      body: Column(
-        children: [
-          if (_buddySaga != null)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: const BoxDecoration(
-                color: AppTheme.surfaceCard,
-                border: Border(
-                  bottom: BorderSide(color: AppTheme.borderHairline),
-                ),
-              ),
+        ),
+      ],
+    );
+  }
+
+  Widget _header() => ColoredBox(
+    color: AppTheme.surfaceCard,
+    child: SafeArea(
+      bottom: false,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(widget.showBack ? 4 : 16, 8, 8, 8),
+        child: Row(
+          children: [
+            if (widget.showBack) const BackButton(),
+            Expanded(
               child: InkWell(
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => SagaDetailPage(saga: _buddySaga!),
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                borderRadius: BorderRadius.circular(12),
+                onTap: _isDm
+                    ? switch (widget.grupo['_dmPeerId']) {
+                        final String id => () => _openProfile(id),
+                        _ => null,
+                      }
+                    : _showMembers,
+                child: Row(
                   children: [
-                    Row(
-                      children: [
-                        Icon(Icons.menu_book_rounded,
-                            size: 16, color: theme.colorScheme.primary),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            'Buddy Read: ${(_buddySaga!['titulo'] as String?) ?? 'Saga'}',
+                    if (_isDm)
+                      UserAvatar(
+                        name: _title,
+                        avatarUrl:
+                            (widget.grupo['_dmPeerAvatar'] ??
+                                    _people[widget
+                                        .grupo['_dmPeerId']]?['avatar_url'])
+                                as String?,
+                      )
+                    else
+                      GroupIcon(grupo: widget.grupo, size: 40),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.titleLarge
+                                ?.copyWith(fontSize: 17),
+                          ),
+                          Text(
+                            _subtitle,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
-                              fontWeight: FontWeight.bold,
                               fontSize: 13,
-                            ),
-                          ),
-                        ),
-                        const Icon(Icons.chevron_right_rounded, size: 18),
-                      ],
-                    ),
-                    if (_buddyProgress.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 10,
-                        runSpacing: 4,
-                        children: _buddyProgress.map((p) {
-                          final done =
-                              (p['capitulos_concluidos'] as num?)?.toInt() ?? 0;
-                          final total =
-                              (p['total_capitulos'] as num?)?.toInt() ?? 0;
-                          return Text(
-                            '${p['nome']}: $done/$total',
-                            style: const TextStyle(
-                              fontSize: 11,
                               color: AppTheme.textMuted,
                             ),
-                          );
-                        }).toList(),
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
                   ],
                 ),
               ),
             ),
-          Expanded(
-            child: StreamBuilder<List<Map<String, dynamic>>>(
-              stream: _client
-                  .from('chat_mensagens')
-                  .stream(primaryKey: ['id'])
-                  .eq('grupo_id', _grupoId)
-                  .order('criado_em', ascending: true),
-              builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting &&
-                    !snapshot.hasData) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                final messages = snapshot.data ?? const [];
-                if (messages.isEmpty) {
-                  return const Center(
-                    child: Text(
-                      'Nenhuma mensagem ainda.\nArraste qualquer mensagem para o lado para responder!',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: AppTheme.textMuted),
-                    ),
-                  );
-                }
+            IconButton(
+              tooltip: _isDm ? 'Opções da conversa' : 'Opções do grupo',
+              icon: const Icon(Icons.more_vert_rounded),
+              onPressed: _options,
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 
-                _hydrateMetadata(messages);
-                final byId = <String, Map<String, dynamic>>{
-                  for (final m in messages) m['id'] as String: m,
-                };
-
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  _markAsRead();
-                  if (_scrollController.hasClients) {
-                    final pos = _scrollController.position;
-                    if (pos.pixels > 0 && pos.pixels < 180) {
-                      _scrollController.jumpTo(0);
-                    }
-                  }
-                });
-
-                return ListView.builder(
-                  controller: _scrollController,
-                  // Ancorada embaixo: abre sempre na mensagem mais recente.
-                  reverse: true,
-                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-                  itemCount: messages.length,
-                  itemBuilder: (context, index) {
-                    final msg = messages[messages.length - 1 - index];
-                    final uid = msg['usuario_id'] as String? ?? '';
-                    final isMine = uid == _currentUserId;
-                    final senderName = _userNames[uid] ?? 'Membro';
-                    final replyId = msg['reply_to_id'] as String?;
-                    final quoted = replyId != null ? byId[replyId] : null;
-                    final sagaId = msg['saga_id'] as String?;
-                    final capId = msg['capitulo_id'] as String?;
-                    final saga = sagaId != null ? _sagasCache[sagaId] : null;
-                    final cap = capId != null ? _capitulosCache[capId] : null;
-
-                    return _SwipeToReply(
-                      key: ValueKey(msg['id']),
-                      onReply: () => setState(() => _replyingTo = msg),
-                      child: GestureDetector(
-                        onLongPress: (isMine || _isGroupAdmin)
-                            ? () => showModalBottomSheet<void>(
-                                  context: context,
-                                  builder: (ctx) => SafeArea(
-                                    top: false,
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        ListTile(
-                                          leading: const Icon(Icons.reply_rounded),
-                                          title: const Text('Responder'),
-                                          onTap: () {
-                                            Navigator.of(ctx).pop();
-                                            setState(() => _replyingTo = msg);
-                                          },
-                                        ),
-                                        ListTile(
-                                          leading: const Icon(
-                                            Icons.delete_outline_rounded,
-                                            color: Colors.redAccent,
-                                          ),
-                                          title: const Text('Apagar mensagem'),
-                                          onTap: () {
-                                            Navigator.of(ctx).pop();
-                                            _deleteMessage(msg['id'] as String);
-                                          },
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                )
-                            : null,
-                        child: Align(
-                          alignment: isMine
-                              ? Alignment.centerRight
-                              : Alignment.centerLeft,
-                          child: Container(
-                            constraints: BoxConstraints(
-                              maxWidth: MediaQuery.sizeOf(context).width * 0.78,
+  Widget _sharedBar(SharedReading s) {
+    final proxima = s.proxima;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
+      decoration: const BoxDecoration(
+        color: AppTheme.surfaceCard,
+        border: Border(bottom: BorderSide(color: AppTheme.borderHairline)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              SagaCover(
+                saga: s.saga,
+                width: 36,
+                radius: 6,
+                chapterFileId: s.capa,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Semantics(
+                  button: true,
+                  expanded: _sharedOpen,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => setState(() => _sharedOpen = !_sharedOpen),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Leitura conjunta',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: AppTheme.textMuted,
                             ),
-                            margin: const EdgeInsets.only(bottom: 8),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
-                            ),
-                            decoration: BoxDecoration(
-                              color: isMine
-                                  ? theme.colorScheme.primary
-                                      .withValues(alpha: 0.18)
-                                  : AppTheme.surfaceCard,
-                              borderRadius: BorderRadius.only(
-                                topLeft: const Radius.circular(14),
-                                topRight: const Radius.circular(14),
-                                bottomLeft: Radius.circular(isMine ? 14 : 4),
-                                bottomRight: Radius.circular(isMine ? 4 : 14),
-                              ),
-                              border: Border.all(
-                                color: isMine
-                                    ? theme.colorScheme.primary
-                                        .withValues(alpha: 0.35)
-                                    : AppTheme.borderHairline,
-                              ),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                if (!isMine)
-                                  GestureDetector(
-                                    onTap: () => Navigator.of(context).push(
-                                      MaterialPageRoute(
-                                        builder: (_) => PublicProfilePage(
-                                          userId: uid,
-                                          initialName: senderName,
-                                        ),
-                                      ),
-                                    ),
-                                    child: Padding(
-                                      padding: const EdgeInsets.only(bottom: 4),
-                                      child: Text(
-                                        senderName,
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 12,
-                                          color: theme.colorScheme.primary,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                if (quoted != null)
-                                  Container(
-                                    width: double.infinity,
-                                    margin: const EdgeInsets.only(bottom: 6),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 6,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: Colors.black.withValues(alpha: 0.25),
-                                      borderRadius: BorderRadius.circular(8),
-                                      border: Border(
-                                        left: BorderSide(
-                                          color: theme.colorScheme.primary,
-                                          width: 3,
-                                        ),
-                                      ),
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          _userNames[quoted['usuario_id']] ??
-                                              'Membro',
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.bold,
-                                            color: theme.colorScheme.primary,
-                                          ),
-                                        ),
-                                        Text(
-                                          _replySnippet(quoted),
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 12,
-                                            color: AppTheme.textMuted,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                if (saga != null || cap != null)
-                                  _SharedWorkCard(
-                                    saga: saga ??
-                                        (cap?['sagas'] as Map<String, dynamic>?),
-                                    capitulo: cap,
-                                    pagina: (msg['pagina'] as num?)?.toInt(),
-                                  ),
-                                if ((msg['texto'] as String?)?.isNotEmpty ==
-                                    true)
-                                  Text(
-                                    msg['texto'] as String,
-                                    style: theme.textTheme.bodyMedium,
-                                  ),
-                                const SizedBox(height: 3),
-                                Align(
-                                  alignment: Alignment.bottomRight,
-                                  child: Text(
-                                    _formatTime(msg['criado_em'] as String?),
-                                    style: const TextStyle(
-                                      fontSize: 10,
-                                      color: AppTheme.textMuted,
-                                    ),
+                          ),
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  (s.saga['titulo'] as String?) ?? 'Saga',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
                                   ),
                                 ),
-                              ],
-                            ),
+                              ),
+                              const SizedBox(width: 4),
+                              Icon(
+                                _sharedOpen
+                                    ? Icons.expand_less_rounded
+                                    : Icons.expand_more_rounded,
+                                size: 20,
+                              ),
+                            ],
                           ),
-                        ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              if (proxima != null) ...[
+                const SizedBox(width: 12),
+                OutlinedButton(
+                  style: secondaryButtonStyle,
+                  onPressed: () async {
+                    await Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => ReaderPage(capitulo: proxima),
                       ),
                     );
+                    if (mounted) await _loadShared();
                   },
-                );
-              },
+                  child: Text('Ler a ${proxima['numero']}'),
+                ),
+              ],
+            ],
+          ),
+          if (_sharedOpen) ...[
+            const SizedBox(height: 8),
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * 0.28,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  children: [for (final p in s.progresso) _progress(p)],
+                ),
+              ),
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: _sharedOptions,
+                style: TextButton.styleFrom(
+                  foregroundColor: AppTheme.textMuted,
+                  padding: EdgeInsets.zero,
+                  minimumSize: const Size(48, 44),
+                ),
+                child: const Text('Trocar ou encerrar'),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _progress(Json p) {
+    final lidas = (p['capitulos_concluidos'] as num?)?.toInt() ?? 0;
+    final total = (p['total_capitulos'] as num?)?.toInt() ?? 0;
+    final eu = p['usuario_id'] == _uid;
+    final style = TextStyle(
+      fontSize: 14,
+      fontWeight: eu ? FontWeight.w700 : FontWeight.w500,
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 84,
+            child: Text(
+              eu ? 'Você' : (p['nome'] as String?) ?? 'Membro',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: style,
             ),
           ),
-          if (_replyingTo != null)
-            Container(
-              padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
-              decoration: const BoxDecoration(
-                color: AppTheme.surfaceCard,
-                border: Border(top: BorderSide(color: AppTheme.borderHairline)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: ThinProgress(total == 0 ? 0 : lidas / total, strong: eu),
+          ),
+          SizedBox(
+            width: 76,
+            child: Text(
+              '$lidas de $total',
+              textAlign: TextAlign.right,
+              style: style.copyWith(color: AppTheme.textMuted),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _replyBar(Json m) => Container(
+    color: AppTheme.surfaceCard,
+    padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+    child: Row(
+      children: [
+        const Icon(Icons.reply_rounded, size: 20, color: AppTheme.textMuted),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                m['usuario_id'] == _uid
+                    ? 'Respondendo a você'
+                    : 'Respondendo a ${_name(m['usuario_id'] as String)}',
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 3,
-                    height: 34,
-                    color: theme.colorScheme.primary,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
+              Text(
+                _summary(m),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 14, color: AppTheme.textMuted),
+              ),
+            ],
+          ),
+        ),
+        IconButton(
+          tooltip: 'Cancelar a resposta',
+          icon: const Icon(Icons.close_rounded, size: 20),
+          onPressed: () => setState(() => _replyingTo = null),
+        ),
+      ],
+    ),
+  );
+
+  Widget _list() {
+    final messages = _messages;
+    if (messages == null) {
+      return _failed
+          ? Center(
+              child: SingleChildScrollView(
+                child: MessageState.error(
+                  onRetry: () {
+                    setState(() => _failed = false);
+                    _subscribe();
+                  },
+                ),
+              ),
+            )
+          : const Center(child: CircularProgressIndicator());
+    }
+    if (messages.isEmpty) {
+      return const Center(
+        child: SingleChildScrollView(
+          child: MessageState(
+            title: 'Nenhuma mensagem ainda',
+            message: 'Escreva a primeira.',
+          ),
+        ),
+      );
+    }
+    final porId = {for (final m in messages) m['id'] as String: m};
+    final entries = buildTimeline(
+      messages.reversed.toList(),
+      firstNewId: _firstNewId,
+      newCount: _newCount,
+    );
+    return LayoutBuilder(
+      builder: (context, box) => ListView.builder(
+        controller: _scroll,
+        // Ancorada embaixo: abre na mensagem mais recente.
+        reverse: true,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        itemCount: entries.length,
+        itemBuilder: (_, i) => switch (entries[entries.length - 1 - i]) {
+          ChatDay(:final label) => Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.textMuted,
+              ),
+            ),
+          ),
+          ChatNewLine(:final count) => _newLine(count),
+          final ChatMessage e => _SwipeToReply(
+            key: ValueKey(e.data['id']),
+            onReply: () => _reply(e.data),
+            child: _bubble(e, porId, box.maxWidth),
+          ),
+        },
+      ),
+    );
+  }
+
+  Widget _newLine(int count) {
+    const line = Expanded(child: Divider(color: Color(0xFF8088A0), height: 1));
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        children: [
+          line,
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Text(
+              countLabel(count, 'mensagem nova', 'mensagens novas'),
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+            ),
+          ),
+          line,
+        ],
+      ),
+    );
+  }
+
+  Widget _bubble(ChatMessage e, Map<String, Json> porId, double maxWidth) {
+    final m = e.data;
+    final autor = m['usuario_id'] as String;
+    final minha = autor == _uid;
+    final texto = (m['texto'] as String?) ?? '';
+    final edicao = _editions[m['capitulo_id']];
+    final saga = edicao?['sagas'] is Map
+        ? Json.from(edicao!['sagas'] as Map)
+        : _sagas[m['saga_id']];
+    final respondida = porId[m['reply_to_id']];
+    const canto = Radius.circular(18);
+    const ponta = Radius.circular(4);
+    final larguraMaxima = (maxWidth * 0.78).clamp(0.0, 520.0);
+
+    return Padding(
+      padding: EdgeInsets.only(top: e.showName ? 10 : 4),
+      child: Row(
+        mainAxisAlignment: minha
+            ? MainAxisAlignment.end
+            : MainAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          if (!minha && !_isDm) ...[
+            if (e.showName)
+              InkWell(
+                customBorder: const CircleBorder(),
+                onTap: () => _openProfile(autor),
+                child: UserAvatar(
+                  name: _name(autor),
+                  avatarUrl: _people[autor]?['avatar_url'] as String?,
+                  radius: 16,
+                ),
+              )
+            else
+              const SizedBox(width: 32),
+            const SizedBox(width: 8),
+          ],
+          Flexible(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: larguraMaxima),
+              child: Material(
+                color: minha ? const Color(0xFF2B3040) : AppTheme.surfaceCard,
+                borderRadius: BorderRadius.only(
+                  topLeft: canto,
+                  topRight: canto,
+                  bottomLeft: minha ? canto : ponta,
+                  bottomRight: minha ? ponta : canto,
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () => _showMenu(m),
+                  onLongPress: () => _showMenu(m),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
-                          'Respondendo a ${_userNames[_replyingTo!['usuario_id']] ?? 'Membro'}',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            color: theme.colorScheme.primary,
+                        if (!minha && !_isDm && e.showName)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 2),
+                            child: Text(
+                              _name(autor),
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
                           ),
-                        ),
-                        Text(
-                          _replySnippet(_replyingTo!),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: AppTheme.textMuted,
+                        if (respondida != null) _quote(respondida),
+                        if (saga != null)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: WorkCard(
+                              saga: saga,
+                              capitulo: edicao,
+                              pagina: (m['pagina'] as num?)?.toInt(),
+                              color: AppTheme.bgInk,
+                              compact: true,
+                            ),
                           ),
+                        Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.end,
+                          alignment: WrapAlignment.end,
+                          spacing: 10,
+                          children: [
+                            if (texto.isNotEmpty)
+                              Text(
+                                texto,
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  height: 1.4,
+                                ),
+                              ),
+                            Text(
+                              clockTime(m['criado_em'] as String?),
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppTheme.textMuted,
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.close_rounded, size: 18),
-                    onPressed: () => setState(() => _replyingTo = null),
-                  ),
-                ],
-              ),
-            ),
-          SafeArea(
-            top: false,
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
-              decoration: const BoxDecoration(
-                color: AppTheme.bgInk,
-                border: Border(top: BorderSide(color: AppTheme.borderHairline)),
-              ),
-              child: Row(
-                children: [
-                  IconButton(
-                    tooltip: 'Indicar saga ou capítulo',
-                    icon: const Icon(Icons.add_circle_outline_rounded),
-                    onPressed: _showShareCatalogSheet,
-                  ),
-                  Expanded(
-                    child: TextField(
-                      controller: _textController,
-                      minLines: 1,
-                      maxLines: 4,
-                      textInputAction: TextInputAction.send,
-                      onSubmitted: (_) => _sendMessage(),
-                      decoration: const InputDecoration(
-                        hintText: 'Mensagem...',
-                        isDense: true,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  IconButton.filled(
-                    onPressed: _sending ? null : () => _sendMessage(),
-                    icon: const Icon(Icons.send_rounded, size: 20),
-                  ),
-                ],
+                ),
               ),
             ),
           ),
@@ -1117,15 +1140,104 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       ),
     );
   }
+
+  Widget _quote(Json m) => Container(
+    margin: const EdgeInsets.only(bottom: 6),
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+    decoration: BoxDecoration(
+      color: AppTheme.bgInk,
+      borderRadius: BorderRadius.circular(10),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          _name(m['usuario_id'] as String),
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+        ),
+        Text(
+          _summary(m),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 13, color: AppTheme.textMuted),
+        ),
+      ],
+    ),
+  );
 }
 
-/// Wrapper que permite arrastar a mensagem para a direita para responder (estilo WhatsApp).
+/// Escolha entre indicar a saga toda ou uma edição dela. Devolve um mapa vazio
+/// para a saga toda.
+class _EditionSheet extends StatelessWidget {
+  const _EditionSheet({required this.saga, required this.edicoes});
+
+  final Json saga;
+  final Future<List<Json>> edicoes;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Text(
+        'Indicar ${saga['titulo']}',
+        style: Theme.of(context).textTheme.titleLarge,
+      ),
+      const SizedBox(height: 12),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, <String, dynamic>{}),
+        style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+        child: const Text('Indicar a saga toda'),
+      ),
+      const SizedBox(height: 16),
+      const Text(
+        'Ou só uma edição',
+        style: TextStyle(fontSize: 14, color: AppTheme.textMuted),
+      ),
+      FutureBuilder(
+        future: edicoes,
+        builder: (context, snap) {
+          final lista = snap.data ?? const <Json>[];
+          if (snap.connectionState != ConnectionState.done) {
+            return const Padding(
+              padding: EdgeInsets.all(24),
+              child: Center(child: CircularProgressIndicator()),
+            );
+          }
+          if (snap.hasError) {
+            return const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Text('Não deu para carregar as edições.'),
+            );
+          }
+          return SizedBox(
+            height: (lista.length * 52.0).clamp(
+              0,
+              MediaQuery.sizeOf(context).height * 0.42,
+            ),
+            child: ListView.builder(
+              itemCount: lista.length,
+              itemExtent: 52,
+              itemBuilder: (context, i) => ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  [editionLabel(lista[i]), ?editionTitle(lista[i])].join(', '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                onTap: () => Navigator.pop(context, lista[i]),
+              ),
+            ),
+          );
+        },
+      ),
+    ],
+  );
+}
+
+/// Arrastar a mensagem para a direita também responde.
 class _SwipeToReply extends StatefulWidget {
-  const _SwipeToReply({
-    super.key,
-    required this.child,
-    required this.onReply,
-  });
+  const _SwipeToReply({super.key, required this.child, required this.onReply});
 
   final Widget child;
   final VoidCallback onReply;
@@ -1135,171 +1247,47 @@ class _SwipeToReply extends StatefulWidget {
 }
 
 class _SwipeToReplyState extends State<_SwipeToReply> {
-  double _dragX = 0;
-  bool _triggered = false;
   static const _threshold = 52.0;
-  static const _maxDrag = 76.0;
+  double _dx = 0;
+
+  void _reset() => setState(() => _dx = 0);
 
   @override
   Widget build(BuildContext context) {
-    final progress = (_dragX / _threshold).clamp(0.0, 1.0);
-
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
-      onHorizontalDragUpdate: (details) {
-        if (details.delta.dx > 0 || _dragX > 0) {
-          final next = (_dragX + details.delta.dx).clamp(0.0, _maxDrag);
-          if (!_triggered && next >= _threshold) {
-            _triggered = true;
-            HapticFeedback.lightImpact();
-          }
-          setState(() => _dragX = next);
+      onHorizontalDragUpdate: (d) {
+        final next = (_dx + d.delta.dx).clamp(0.0, 76.0);
+        if (_dx < _threshold && next >= _threshold) {
+          HapticFeedback.lightImpact();
         }
+        if (next != _dx) setState(() => _dx = next);
       },
       onHorizontalDragEnd: (_) {
-        if (_triggered) {
-          widget.onReply();
-        }
-        setState(() {
-          _dragX = 0;
-          _triggered = false;
-        });
+        if (_dx >= _threshold) widget.onReply();
+        _reset();
       },
-      onHorizontalDragCancel: () {
-        setState(() {
-          _dragX = 0;
-          _triggered = false;
-        });
-      },
+      onHorizontalDragCancel: _reset,
       child: Stack(
         alignment: Alignment.centerLeft,
         children: [
-          if (_dragX > 4)
+          if (_dx > 4)
             Positioned(
               left: 6,
               child: Opacity(
-                opacity: progress,
-                child: Transform.scale(
-                  scale: 0.6 + (0.4 * progress),
-                  child: CircleAvatar(
-                    radius: 15,
-                    backgroundColor: Theme.of(context)
-                        .colorScheme
-                        .primary
-                        .withValues(alpha: 0.2),
-                    child: Icon(
-                      Icons.reply_rounded,
-                      size: 17,
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
-                  ),
+                opacity: (_dx / _threshold).clamp(0, 1),
+                child: const Icon(
+                  Icons.reply_rounded,
+                  color: AppTheme.textMuted,
                 ),
               ),
             ),
           AnimatedContainer(
-            duration:
-                _dragX == 0 ? const Duration(milliseconds: 180) : Duration.zero,
-            curve: Curves.easeOut,
-            transform: Matrix4.translationValues(_dragX, 0, 0),
+            duration: Duration(milliseconds: _dx == 0 ? 180 : 0),
+            transform: Matrix4.translationValues(_dx, 0, 0),
             child: widget.child,
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _SharedWorkCard extends StatelessWidget {
-  const _SharedWorkCard({
-    required this.saga,
-    this.capitulo,
-    this.pagina,
-  });
-
-  final Map<String, dynamic>? saga;
-  final Map<String, dynamic>? capitulo;
-  final int? pagina;
-
-  @override
-  Widget build(BuildContext context) {
-    if (saga == null) return const SizedBox.shrink();
-    final titulo = (saga!['titulo'] as String?) ?? 'Saga';
-    final subtitulo = capitulo != null
-        ? (pagina != null
-            ? 'Capítulo #${capitulo!['numero']} • Pág. $pagina'
-            : 'Capítulo #${capitulo!['numero']}')
-        : ((saga!['autor'] as String?) ?? 'Abrir saga');
-
-    return InkWell(
-      onTap: () {
-        if (capitulo != null && pagina != null) {
-          Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => ReaderPage(
-                capitulo: capitulo!,
-                initialPage: pagina,
-              ),
-            ),
-          );
-          return;
-        }
-        Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => SagaDetailPage(saga: saga!)),
-        );
-      },
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 6),
-        padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.25),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: AppTheme.borderHairline),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(
-              width: 38,
-              height: 54,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(6),
-                child: SmartCover(
-                  imageDriveId: saga!['capa_drive_id'] as String?,
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Flexible(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    titulo,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 13,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitulo,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: AppTheme.textMuted,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 6),
-            const Icon(Icons.chevron_right_rounded, size: 18),
-          ],
-        ),
       ),
     );
   }

@@ -6,9 +6,11 @@ import '../../../shared/widgets/catalog_widgets.dart';
 import '../../../shared/widgets/club_emblem.dart';
 import '../../../shared/widgets/features_onboarding_sheet.dart';
 import '../../auth/data/device_service.dart';
+import '../../chat/data/chat_service.dart';
 import '../../chat/presentation/chat_groups_page.dart';
 import '../../feed/presentation/feed_page.dart';
 import '../../library/presentation/library_page.dart';
+import '../../notifications/data/notices_service.dart';
 import '../../notifications/presentation/notifications_page.dart';
 import '../../profile/presentation/profile_page.dart';
 import '../../search/presentation/search_page.dart';
@@ -65,6 +67,7 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   final _inicio = GlobalKey<InicioPageState>();
   final _biblioteca = GlobalKey<LibraryPageState>();
+  final _feed = GlobalKey<FeedPageState>();
 
   HomeSection _section = HomeSection.inicio;
 
@@ -74,7 +77,9 @@ class _HomePageState extends State<HomePage> {
   int _buscaVersao = 0;
   int _unreadNotifications = 0;
   int _unreadChatGroups = 0;
-  DateTime? _previousNotifLastSeen;
+
+  /// Quando os avisos foram contados pela última vez.
+  DateTime? _countedAt;
 
   @override
   void initState() {
@@ -88,19 +93,23 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _loadUnreadChat() async {
-    final count = await ChatGroupsPage.fetchTotalUnread();
+    final count = await ChatService().countUnread();
     if (!mounted) return;
     setState(() => _unreadChatGroups = count);
   }
 
-  Future<void> _loadUnreadNotifications() async {
-    final lastSeen = await NotificationsPage.getLastSeen();
-    final count = await NotificationsPage.fetchUnreadCount();
-    if (!mounted) return;
-    setState(() {
-      _previousNotifLastSeen = lastSeen;
-      _unreadNotifications = count;
-    });
+  /// Conta os avisos novos, no máximo uma vez por minuto ao trocar de tela.
+  Future<void> _loadUnreadNotifications({bool force = false}) async {
+    final agora = DateTime.now();
+    final ultima = _countedAt;
+    if (!force &&
+        ultima != null &&
+        agora.difference(ultima) < const Duration(minutes: 1)) {
+      return;
+    }
+    _countedAt = agora;
+    final count = await NoticesService().countNew();
+    if (mounted) setState(() => _unreadNotifications = count);
   }
 
   void _select(HomeSection section) {
@@ -120,6 +129,7 @@ class _HomePageState extends State<HomePage> {
     // Na primeira visita, a própria tela carrega os dados.
     if (section == HomeSection.inicio) _inicio.currentState?.refresh();
     if (section == HomeSection.biblioteca) _biblioteca.currentState?.refresh();
+    if (section == HomeSection.feed) _feed.currentState?.refresh();
     if (section != HomeSection.avisos) _loadUnreadNotifications();
   }
 
@@ -149,11 +159,14 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _notifications() => NotificationsPage(
-    previousLastSeen: _previousNotifLastSeen,
     onLoaded: () {
       if (mounted && _unreadNotifications > 0) {
         setState(() => _unreadNotifications = 0);
       }
+    },
+    onSearch: () {
+      if (!isWideLayout(context)) Navigator.of(context).pop();
+      _openSearch();
     },
   );
 
@@ -166,7 +179,7 @@ class _HomePageState extends State<HomePage> {
         ),
       ),
     );
-    await _loadUnreadNotifications();
+    await _loadUnreadNotifications(force: true);
     _refreshCurrent();
   }
 
@@ -197,27 +210,42 @@ class _HomePageState extends State<HomePage> {
       onOpenNotifications: _openNotifications,
       onSearch: _openSearch,
     ),
-    HomeSection.feed => const FeedPage(),
-    HomeSection.chat => const ChatGroupsPage(),
-    HomeSection.avisos => _titled('Avisos', _notifications()),
-    HomeSection.perfil => _titled(
-      'Perfil',
-      ProfilePage(
-        perfil: widget.perfil,
-        onCatalogChanged: () => _inicio.currentState?.refresh(),
+    HomeSection.feed => FeedPage(
+      key: _feed,
+      userName: widget.perfil.nome,
+      unreadCount: _unreadNotifications,
+      onOpenNotifications: _openNotifications,
+    ),
+    HomeSection.chat => ChatGroupsPage(
+      unreadCount: _unreadNotifications,
+      onOpenNotifications: _openNotifications,
+      onRead: _loadUnreadChat,
+    ),
+    HomeSection.avisos => Scaffold(
+      appBar: AppBar(
+        toolbarHeight: 84,
+        titleSpacing: 40,
+        title: Text(
+          'Avisos',
+          style: Theme.of(context).textTheme.headlineLarge
+              ?.copyWith(fontSize: 28),
+        ),
       ),
+      body: Align(
+        alignment: Alignment.topLeft,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 760),
+          child: _notifications(),
+        ),
+      ),
+    ),
+    HomeSection.perfil => ProfilePage(
+      perfil: widget.perfil,
+      unreadCount: _unreadNotifications,
+      onOpenNotifications: _openNotifications,
+      onCatalogChanged: () => _inicio.currentState?.refresh(),
     ),
   };
-
-  Widget _titled(String title, Widget body) => Scaffold(
-    appBar: AppBar(titleSpacing: 20, title: Text(title)),
-    body: Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 760),
-        child: body,
-      ),
-    ),
-  );
 
   @override
   Widget build(BuildContext context) {

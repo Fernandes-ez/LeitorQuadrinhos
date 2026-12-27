@@ -519,8 +519,8 @@ void main() {
           inProgress: inProgress,
           readAll: all,
         );
-    expect(label(), 'Começar a ler (Cap. #11)');
-    expect(label(started: true), 'Continuar Cap. #11');
+    expect(label(), 'Ler a edição 11');
+    expect(label(started: true), 'Continuar na edição 11');
     expect(label(single: true), 'Ler');
     expect(label(single: true, started: true, inProgress: true), 'Continuar');
     expect(label(started: true, all: true), 'Ler de novo');

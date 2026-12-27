@@ -13,22 +13,33 @@ class UserAvatar extends StatelessWidget {
   final String? avatarUrl;
   final double radius;
 
+  static const _colors = [
+    Color(0xFF2F4B7C),
+    Color(0xFF5B3A78),
+    Color(0xFF1F5E55),
+    Color(0xFF74431F),
+    Color(0xFF474E63),
+  ];
+
+  /// A mesma pessoa tem sempre a mesma cor.
+  Color get _color =>
+      _colors[name.trim().codeUnits.fold(0, (a, b) => a + b) % _colors.length];
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final initial = name.trim().isNotEmpty ? name.trim()[0].toUpperCase() : 'M';
     final url = avatarUrl?.trim() ?? '';
 
     if (url.isEmpty) {
       return CircleAvatar(
         radius: radius,
-        backgroundColor: theme.colorScheme.primaryContainer,
+        backgroundColor: _color,
         child: Text(
           initial,
           style: TextStyle(
             fontSize: radius * 0.78,
             fontWeight: FontWeight.bold,
-            color: theme.colorScheme.primary,
+            color: Colors.white,
           ),
         ),
       );
@@ -36,7 +47,7 @@ class UserAvatar extends StatelessWidget {
 
     return CircleAvatar(
       radius: radius,
-      backgroundColor: theme.colorScheme.primaryContainer,
+      backgroundColor: _color,
       child: ClipOval(
         child: Image.network(
           url,
@@ -49,7 +60,7 @@ class UserAvatar extends StatelessWidget {
               style: TextStyle(
                 fontSize: radius * 0.78,
                 fontWeight: FontWeight.bold,
-                color: theme.colorScheme.primary,
+                color: Colors.white,
               ),
             ),
           ),

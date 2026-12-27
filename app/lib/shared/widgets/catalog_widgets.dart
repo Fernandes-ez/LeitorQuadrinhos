@@ -216,8 +216,11 @@ class PillRow<T> extends StatelessWidget {
     required this.options,
     required this.selected,
     required this.onSelected,
+    this.margin,
   });
 
+  /// Espaço nas laterais; por padrão, o da página.
+  final double? margin;
   final Map<T, String> options;
   final T selected;
   final ValueChanged<T> onSelected;
@@ -226,7 +229,7 @@ class PillRow<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      padding: EdgeInsets.symmetric(horizontal: pageMargin(context)),
+      padding: EdgeInsets.symmetric(horizontal: margin ?? pageMargin(context)),
       child: Row(
         children: [
           for (final (i, e) in options.entries.indexed) ...[
@@ -401,6 +404,79 @@ class BellButton extends StatelessWidget {
         backgroundColor: AppTheme.textPrimary,
         textColor: AppTheme.bgInk,
         child: const Icon(Icons.notifications_outlined),
+      ),
+    );
+  }
+}
+
+/// Coração com o número de curtidas.
+class LikeButton extends StatelessWidget {
+  const LikeButton({
+    super.key,
+    required this.count,
+    required this.liked,
+    required this.label,
+    required this.onTap,
+  });
+
+  final int count;
+  final bool liked;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => CountButton(
+    icon: liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+    count: count,
+    label: label,
+    selected: liked,
+    onTap: onTap,
+  );
+}
+
+/// Ícone seguido de um número, para curtidas e comentários.
+class CountButton extends StatelessWidget {
+  const CountButton({
+    super.key,
+    required this.icon,
+    required this.count,
+    required this.label,
+    required this.onTap,
+    this.selected,
+  });
+
+  final IconData icon;
+  final int count;
+  final String label;
+  final bool? selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 22),
+              const SizedBox(width: 8),
+              Text(
+                '$count',
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
