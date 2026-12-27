@@ -140,6 +140,7 @@ Deno.test('sem extensão, ou com ela errada, vale o tipo do Drive', async () => 
       s: [
         arquivo('c1', 'Desafio Infinito 1', pdf),
         arquivo('c2', 'Capítulo 2.HU', pdf),
+        arquivo('c5', 'Capítulo 2.pdt', pdf),
         arquivo('c3', '#03. Capítulo 885', pdf),
         arquivo('c4', 'Capítulo 4.cbz', 'application/octet-stream'),
         arquivo('r1', '#05. Capítulo 884', rar),
@@ -158,10 +159,17 @@ Deno.test('sem extensão, ou com ela errada, vale o tipo do Drive', async () => 
     'c2',
     'c3',
     'c4',
+    'c5',
   ]);
   assertEquals(
-    ['c1', 'c2', 'c3', 'c4'].map((c) => titulos[c]),
-    ['Desafio Infinito 1', 'Capítulo 2', '#03. Capítulo 885', 'Capítulo 4'],
+    ['c1', 'c2', 'c5', 'c3', 'c4'].map((c) => titulos[c]),
+    [
+      'Desafio Infinito 1',
+      'Capítulo 2.HU',
+      'Capítulo 2',
+      '#03. Capítulo 885',
+      'Capítulo 4',
+    ],
   );
   assertEquals(banco.chaves('sagas', 'drive_folder_id'), ['s']);
 });

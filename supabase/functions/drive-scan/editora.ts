@@ -36,7 +36,7 @@ function findImageId(items: DriveItem[], prefix: string): string | null {
 
 const COMIC_EXTENSIONS = /\.(cbz|cbr|pdf|zip)$/i;
 
-// Muitos arquivos chegam ao Drive sem extensão, ou com ela errada (.pdt, .HU).
+// Muitos arquivos chegam ao Drive sem extensão, ou com ela errada (.pdt).
 // Nesses casos vale o tipo que o Drive reconheceu pelo conteúdo.
 const RAR_MIMES = new Set([
   'application/x-rar',
@@ -71,8 +71,10 @@ function soAguardando(items: DriveItem[]): boolean {
 }
 
 function stripComicExtension(filename: string): string {
-  // Também tira a extensão errada, mas não o fim de "#18. Capítulo 885".
-  return filename.replace(/\.[a-z][a-z0-9]{1,3}$/i, '');
+  // Também tira extensões digitadas errado (.pdt, .dpf). Em maiúsculas é parte
+  // do número da edição: "20.HU" e "20" são histórias diferentes.
+  return filename.replace(/\.(cbz|cbr|pdf|zip)$/i, '')
+    .replace(/\.[a-z]{3}$/, '');
 }
 
 interface ComicWithPath {

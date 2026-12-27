@@ -193,8 +193,10 @@ def is_convertible(name: str, mime_type: str | None = None) -> bool:
 
 
 def comic_stem(name: str) -> str:
-    """Nome sem a extensão, preservando pontos do título ("#18. Capítulo 885")."""
-    return re.sub(r"\.[a-z0-9]{2,4}$", "", name, flags=re.IGNORECASE)
+    """Nome sem a extensão, preservando pontos do título ("#18. Capítulo 885", "20.HU")."""
+    if name.lower().endswith(CONVERTIBLE_EXTS):
+        return Path(name).stem
+    return re.sub(r"\.[a-z]{3}$", "", name)
 
 
 def process_folder(
