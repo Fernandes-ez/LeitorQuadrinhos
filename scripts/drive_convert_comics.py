@@ -17,6 +17,7 @@ import argparse
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -36,6 +37,16 @@ FOLDER_MIME = "application/vnd.google-apps.folder"
 SHORTCUT_MIME = "application/vnd.google-apps.shortcut"
 DRIVE_SCOPES = ["https://www.googleapis.com/auth/drive"]
 CONVERTIBLE_EXTS = (".cbr", ".rar", ".cb7", ".7z")
+READY_EXTS = (".cbz", ".zip", ".pdf")
+# Tipo que o Drive reconhece pelo conteúdo, para arquivos sem extensão ou com
+# ela errada. Manter igual a RAR_MIMES em supabase/functions/drive-scan/editora.ts.
+RAR_MIMES = {
+    "application/x-rar",
+    "application/x-rar-compressed",
+    "application/vnd.rar",
+    "application/x-cbr",
+    "application/vnd.comicbook-rar",
+}
 
 
 def build_drive_service(sa_raw: str):
@@ -174,8 +185,16 @@ def rotulo(rel: str, file_id: str) -> str:
     return f"arquivo {file_id}" if os.environ.get("GITHUB_ACTIONS") else rel
 
 
-def is_convertible(name: str) -> bool:
-    return name.lower().endswith(CONVERTIBLE_EXTS)
+def is_convertible(name: str, mime_type: str | None = None) -> bool:
+    lower = name.lower()
+    if lower.endswith(CONVERTIBLE_EXTS):
+        return True
+    return mime_type in RAR_MIMES and not lower.endswith(READY_EXTS)
+
+
+def comic_stem(name: str) -> str:
+    """Nome sem a extensão, preservando pontos do título ("#18. Capítulo 885")."""
+    return re.sub(r"\.[a-z0-9]{2,4}$", "", name, flags=re.IGNORECASE)
 
 
 def process_folder(
@@ -217,11 +236,11 @@ def process_folder(
             )
             continue
 
-        if not is_convertible(name):
+        if not is_convertible(name, item.get("mimeType")):
             continue
 
         label = rotulo(rel, item["id"])
-        stem = Path(name).stem
+        stem = comic_stem(name)
         if stem.lower() in existing_cbz_stems:
             print(f"[PULADO] Já existe .cbz para: {label}")
             stats["skipped"] += 1
@@ -235,7 +254,8 @@ def process_folder(
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 tmp_dir = Path(tmp)
-                src_path = tmp_dir / f"original{Path(name).suffix}"
+                ext = Path(name).suffix.lower()
+                src_path = tmp_dir / f"original{ext if ext in CONVERTIBLE_EXTS else '.rar'}"
                 cbz_path = tmp_dir / f"{stem}.cbz"
 
                 print(f"[BAIXANDO] {label}")
