@@ -55,7 +55,8 @@ class _SignupRequestsSectionState extends State<SignupRequestsSection> {
       final ok = await confirmAction(
         context,
         title: 'Recusar $nome?',
-        message: 'A pessoa fica sem acesso. Você ainda pode aceitar depois, '
+        message:
+            'A pessoa fica sem acesso. Você ainda pode aceitar depois, '
             'na lista de recusados.',
         confirmLabel: 'Recusar',
       );
@@ -88,12 +89,8 @@ class _SignupRequestsSectionState extends State<SignupRequestsSection> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final pedidos = _pedidos;
-    final pendentes = [
-      ...?pedidos?.where((p) => p['status'] == 'pendente'),
-    ];
-    final recusados = [
-      ...?pedidos?.where((p) => p['status'] == 'recusada'),
-    ];
+    final pendentes = [...?pedidos?.where((p) => p['status'] == 'pendente')];
+    final recusados = [...?pedidos?.where((p) => p['status'] == 'recusada')];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -101,19 +98,14 @@ class _SignupRequestsSectionState extends State<SignupRequestsSection> {
           pendentes.isEmpty
               ? 'Pedidos de cadastro'
               : 'Pedidos de cadastro (${pendentes.length})',
-          style: theme.textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.bold,
-          ),
+          style: theme.textTheme.titleLarge,
         ),
         const SizedBox(height: 8),
         if (_failed)
           Row(
             children: [
               const Expanded(child: Text('Não deu para carregar os pedidos.')),
-              TextButton(
-                onPressed: _load,
-                child: const Text('Tentar de novo'),
-              ),
+              TextButton(onPressed: _load, child: const Text('Tentar de novo')),
             ],
           )
         else if (pedidos == null)
@@ -148,34 +140,33 @@ class _SignupRequestsSectionState extends State<SignupRequestsSection> {
           children: [
             Text(
               p['nome'] as String,
-              style: const TextStyle(fontWeight: FontWeight.w600),
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
             ),
             Text(
               '${p['email']}, ${relativeTime(p['criado_em'] as String?)}',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
+              style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
             ),
             if (mensagem.isNotEmpty) ...[
               const SizedBox(height: 8),
-              Text('“$mensagem”'),
+              Text(mensagem, style: const TextStyle(fontSize: 16)),
             ],
             const SizedBox(height: 12),
             Wrap(
-              alignment: WrapAlignment.end,
               spacing: 8,
               children: [
-                if (p['status'] == 'pendente')
-                  TextButton(
-                    onPressed:
-                        ocupado ? null : () => _responder(p, aceitar: false),
-                    child: const Text('Recusar'),
-                  ),
                 FilledButton(
-                  onPressed:
-                      ocupado ? null : () => _responder(p, aceitar: true),
+                  onPressed: ocupado
+                      ? null
+                      : () => _responder(p, aceitar: true),
                   child: const Text('Aceitar'),
                 ),
+                if (p['status'] == 'pendente')
+                  TextButton(
+                    onPressed: ocupado
+                        ? null
+                        : () => _responder(p, aceitar: false),
+                    child: const Text('Recusar'),
+                  ),
               ],
             ),
           ],

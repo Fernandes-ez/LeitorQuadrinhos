@@ -259,7 +259,7 @@ class DownloadsViewState extends State<DownloadsView> {
                 child: Text(
                   '${sizeLabel(total)} neste aparelho',
                   style: Theme.of(context).textTheme.titleLarge
-                      ?.copyWith(fontSize: 20),
+                      ?.copyWith(fontSize: 23),
                 ),
               ),
               TextButton(

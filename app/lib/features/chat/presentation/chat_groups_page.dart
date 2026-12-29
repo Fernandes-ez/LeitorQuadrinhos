@@ -194,7 +194,7 @@ class _ChatGroupsPageState extends State<ChatGroupsPage> {
                       child: Text(
                         'Chat',
                         style: Theme.of(context).textTheme.headlineLarge
-                            ?.copyWith(fontSize: 28),
+                            ?.copyWith(fontSize: 32),
                       ),
                     ),
                     nova,

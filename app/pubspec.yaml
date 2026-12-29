@@ -43,7 +43,6 @@ dependencies:
   path_provider: ^2.1.6
   shared_preferences: ^2.5.6
   syncfusion_flutter_pdfviewer: ^35.2.15
-  google_fonts: ^9.0.0
   url_launcher: ^6.3.3
   package_info_plus: ^10.2.2
   image_picker: ^1.2.4
@@ -70,6 +69,22 @@ flutter:
   uses-material-design: true
   assets:
     - assets/icon/alexandria_logo.png
+  fonts:
+    - family: Barlow
+      fonts:
+        - asset: assets/fonts/Barlow-Regular.ttf
+        - asset: assets/fonts/Barlow-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Barlow-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Barlow-Bold.ttf
+          weight: 700
+    - family: BarlowCondensed
+      fonts:
+        - asset: assets/fonts/BarlowCondensed-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/BarlowCondensed-Bold.ttf
+          weight: 700
 
   # To add assets to your application, add an assets section, like this:
   # assets:

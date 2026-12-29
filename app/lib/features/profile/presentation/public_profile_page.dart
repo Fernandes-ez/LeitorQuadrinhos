@@ -311,7 +311,7 @@ class _AffinityCard extends StatelessWidget {
               Text(
                 '${affinity.porcento}%',
                 style: Theme.of(context).textTheme.headlineLarge
-                    ?.copyWith(fontSize: 34),
+                    ?.copyWith(fontSize: 38),
               ),
               const SizedBox(width: 16),
               Expanded(

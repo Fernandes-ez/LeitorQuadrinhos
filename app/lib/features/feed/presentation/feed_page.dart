@@ -180,7 +180,7 @@ class FeedPageState extends State<FeedPage> {
                                       style: Theme.of(context)
                                           .textTheme
                                           .headlineLarge
-                                          ?.copyWith(fontSize: 28),
+                                          ?.copyWith(fontSize: 32),
                                     ),
                                   ),
                                   compose,

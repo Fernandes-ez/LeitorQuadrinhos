@@ -48,7 +48,7 @@ class ReaderTopBar extends StatelessWidget {
       title,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: Theme.of(context).textTheme.titleMedium?.copyWith(fontSize: 17),
+      style: Theme.of(context).textTheme.titleMedium?.copyWith(fontSize: 20),
     );
     final subtitleText = Text(
       subtitle,
@@ -180,7 +180,7 @@ class _ReaderBottomBarState extends State<ReaderBottomBar> {
     final position = Text(
       _dragPage == null ? widget.position : '$page de ${widget.totalPages}',
       maxLines: 1,
-      style: Theme.of(context).textTheme.titleMedium?.copyWith(fontSize: 15),
+      style: Theme.of(context).textTheme.titleMedium?.copyWith(fontSize: 17),
     );
 
     return Material(

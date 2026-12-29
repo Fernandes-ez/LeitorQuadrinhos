@@ -216,7 +216,7 @@ class InicioPageState extends State<InicioPage> {
                       child: Text(
                         'Início',
                         style: Theme.of(context).textTheme.headlineLarge
-                            ?.copyWith(fontSize: 28),
+                            ?.copyWith(fontSize: 32),
                       ),
                     )
                   else ...[
@@ -376,7 +376,7 @@ class PageHeader extends StatelessWidget {
                 child: Text(
                   title,
                   style: Theme.of(context).textTheme.headlineSmall
-                      ?.copyWith(fontSize: 22),
+                      ?.copyWith(fontSize: 26),
                 ),
               ),
             ),
@@ -483,7 +483,7 @@ class _ContinueReading extends StatelessWidget {
                                 maxLines: 3,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.headlineMedium?.copyWith(
-                                  fontSize: 23,
+                                  fontSize: 27,
                                   height: 1.15,
                                 ),
                               ),
@@ -681,7 +681,7 @@ class _WeeklyPick extends StatelessWidget {
                               Text(
                                 InicioPageState._title(saga),
                                 style: theme.textTheme.titleLarge?.copyWith(
-                                  fontSize: 18,
+                                  fontSize: 21,
                                   height: 1.25,
                                 ),
                               ),
@@ -768,7 +768,11 @@ final secondaryButtonStyle = OutlinedButton.styleFrom(
   side: const BorderSide(color: Color(0xFF474E63)),
   minimumSize: const Size(56, 48),
   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-  textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+  textStyle: const TextStyle(
+    fontFamily: 'Barlow',
+    fontSize: 15,
+    fontWeight: FontWeight.w600,
+  ),
 );
 
 /// Para quem ainda não leu nada: convida para a leitura do clube.
@@ -801,7 +805,7 @@ class _Welcome extends StatelessWidget {
           Text(
             'Por onde você quer começar?',
             style: theme.textTheme.headlineLarge?.copyWith(
-              fontSize: 28,
+              fontSize: 32,
               height: 1.15,
             ),
           ),
@@ -837,7 +841,7 @@ class _Welcome extends StatelessWidget {
                         Text(
                           InicioPageState._title(saga),
                           style: theme.textTheme.headlineMedium?.copyWith(
-                            fontSize: 23,
+                            fontSize: 27,
                             height: 1.15,
                           ),
                         ),

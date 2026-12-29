@@ -4,15 +4,13 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/config/app_config.dart';
 import '../../home/presentation/home_page.dart';
 import '../../reader/presentation/downloads_page.dart';
+import '../../../shared/widgets/club_emblem.dart';
 import '../data/device_service.dart';
 import 'login_page.dart';
 
 /// Controla a navegação pós-login e valida a trava de aparelhos.
 class AuthGate extends StatelessWidget {
-  const AuthGate({
-    super.key,
-    required this.onAccentColorChanged,
-  });
+  const AuthGate({super.key, required this.onAccentColorChanged});
 
   final ValueChanged<Color> onAccentColorChanged;
 
@@ -26,7 +24,8 @@ class AuthGate extends StatelessWidget {
       stream: Supabase.instance.client.auth.onAuthStateChange,
       builder: (context, snapshot) {
         final session =
-            snapshot.data?.session ?? Supabase.instance.client.auth.currentSession;
+            snapshot.data?.session ??
+            Supabase.instance.client.auth.currentSession;
 
         if (session == null) {
           return const LoginPage();
@@ -42,10 +41,7 @@ class AuthGate extends StatelessWidget {
 }
 
 class _DeviceValidationView extends StatefulWidget {
-  const _DeviceValidationView({
-    super.key,
-    required this.onAccentColorChanged,
-  });
+  const _DeviceValidationView({super.key, required this.onAccentColorChanged});
 
   final ValueChanged<Color> onAccentColorChanged;
 
@@ -127,54 +123,40 @@ class _BlockedScreen extends StatelessWidget {
     final theme = Theme.of(context);
 
     return Scaffold(
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
+      body: SafeArea(
+        child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.all(20),
               children: [
-                Icon(
-                  aguardando
-                      ? Icons.hourglass_top_rounded
-                      : Icons.devices_other_rounded,
-                  size: 56,
-                  color: aguardando
-                      ? theme.colorScheme.primary
-                      : theme.colorScheme.error,
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: ClubEmblem(size: 72),
                 ),
-                const SizedBox(height: 16),
-                Text(
-                  title,
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
+                const SizedBox(height: 24),
+                Text(title, style: theme.textTheme.headlineLarge),
                 const SizedBox(height: 8),
                 Text(
                   message,
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
+                  style: const TextStyle(fontSize: 17, height: 1.45),
                 ),
                 const SizedBox(height: 24),
                 Wrap(
                   spacing: 12,
                   runSpacing: 8,
-                  alignment: WrapAlignment.center,
                   children: [
-                    OutlinedButton(
+                    FilledButton(
                       onPressed: onRetry,
                       child: Text(
-                        aguardando ? 'Ver se já foi aceita' : 'Tentar novamente',
+                        aguardando
+                            ? 'Ver se já foi aceita'
+                            : 'Tentar novamente',
                       ),
                     ),
-                    FilledButton(
-                      onPressed: () =>
-                          Supabase.instance.client.auth.signOut(),
+                    TextButton(
+                      onPressed: () => Supabase.instance.client.auth.signOut(),
                       child: const Text('Sair'),
                     ),
                   ],

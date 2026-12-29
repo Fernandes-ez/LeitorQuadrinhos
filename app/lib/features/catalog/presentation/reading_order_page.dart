@@ -31,7 +31,9 @@ class _ReadingOrderPageState extends State<ReadingOrderPage> {
   Future<List<Map<String, dynamic>>> _loadItems() async {
     final rows = await _client
         .from('listas_capitulos')
-        .select('ordem, nota, capitulos!inner(*, sagas(id, titulo, capa_drive_id))')
+        .select(
+          'ordem, nota, capitulos!inner(*, sagas(id, titulo, capa_drive_id))',
+        )
         .eq('lista_id', widget.lista['id'])
         .order('ordem', ascending: true);
 
@@ -89,8 +91,9 @@ class _ReadingOrderPageState extends State<ReadingOrderPage> {
           }
 
           final doneCount = items
-              .where((r) =>
-                  _completedIds.contains((r['capitulos'] as Map?)?['id']))
+              .where(
+                (r) => _completedIds.contains((r['capitulos'] as Map?)?['id']),
+              )
               .length;
           final progress = items.isEmpty ? 0.0 : doneCount / items.length;
 
@@ -105,42 +108,18 @@ class _ReadingOrderPageState extends State<ReadingOrderPage> {
                 Text(descricao, style: theme.textTheme.bodyMedium),
                 const SizedBox(height: 12),
               ],
-              Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: AppTheme.surfaceCard,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppTheme.borderHairline),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text(
-                          'Progresso da Ordem',
-                          style: TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        Text(
-                          '$doneCount / ${items.length} (${(progress * 100).round()}%)',
-                          style: TextStyle(
-                            color: theme.colorScheme.primary,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(6),
-                      child: LinearProgressIndicator(
-                        value: progress,
-                        minHeight: 8,
-                      ),
-                    ),
-                  ],
-                ),
+              Text(
+                doneCount == items.length && items.isNotEmpty
+                    ? 'Você leu tudo'
+                    : 'Você leu $doneCount de ${items.length}',
+                style: theme.textTheme.headlineSmall,
+              ),
+              const SizedBox(height: 10),
+              LinearProgressIndicator(
+                value: progress,
+                minHeight: 10,
+                color: AppTheme.textPrimary,
+                backgroundColor: AppTheme.surfaceElevated,
               ),
               const SizedBox(height: 16),
               ...List.generate(items.length, (idx) {
@@ -151,48 +130,41 @@ class _ReadingOrderPageState extends State<ReadingOrderPage> {
                 final isDone = _completedIds.contains(capId);
                 final nota = (item['nota'] as String?) ?? '';
 
-                return Card(
-                  margin: const EdgeInsets.only(bottom: 10),
-                  child: ListTile(
-                    leading: SizedBox(
-                      width: 44,
-                      height: 60,
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(6),
-                        child: SmartCover(
-                          imageDriveId: saga?['capa_drive_id'] as String?,
-                          fallbackChapterFileId: cap['drive_file_id'] as String?,
-                        ),
+                return ListTile(
+                  contentPadding: const EdgeInsets.symmetric(vertical: 4),
+                  leading: SizedBox(
+                    width: 44,
+                    height: 60,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: SmartCover(
+                        imageDriveId: saga?['capa_drive_id'] as String?,
+                        fallbackChapterFileId: cap['drive_file_id'] as String?,
                       ),
                     ),
-                    title: Text(
-                      '${idx + 1}. ${(saga?['titulo'] as String?) ?? ''} — ${(cap['titulo'] as String?) ?? 'Cap. ${cap['numero']}'}',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    subtitle: nota.isNotEmpty
-                        ? Text(nota, maxLines: 1, overflow: TextOverflow.ellipsis)
-                        : null,
-                    trailing: Icon(
-                      isDone
-                          ? Icons.check_circle_rounded
-                          : Icons.play_circle_outline_rounded,
-                      color: isDone ? Colors.green.shade400 : null,
-                    ),
-                    onTap: () async {
-                      await Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => ReaderPage(
-                            capitulo: cap,
-                            fila: fila,
-                          ),
-                        ),
-                      );
-                      if (mounted) {
-                        setState(() => _itemsFuture = _loadItems());
-                      }
-                    },
                   ),
+                  title: Text(
+                    '${idx + 1}. ${(saga?['titulo'] as String?) ?? ''}, '
+                    '${(cap['titulo'] as String?) ?? 'edição ${cap['numero']}'}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: nota.isNotEmpty
+                      ? Text(nota, maxLines: 1, overflow: TextOverflow.ellipsis)
+                      : null,
+                  trailing: isDone
+                      ? const Icon(Icons.check_rounded, semanticLabel: 'Lida')
+                      : null,
+                  onTap: () async {
+                    await Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => ReaderPage(capitulo: cap, fila: fila),
+                      ),
+                    );
+                    if (mounted) {
+                      setState(() => _itemsFuture = _loadItems());
+                    }
+                  },
                 );
               }),
             ],

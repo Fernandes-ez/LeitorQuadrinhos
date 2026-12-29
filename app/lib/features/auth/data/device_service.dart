@@ -68,9 +68,9 @@ class OfflineAccess {
     final prefs = await SharedPreferences.getInstance();
     try {
       final data = jsonDecode(prefs.getString(_key(userId))!) as Map;
-      final age = (now ?? DateTime.now())
-          .toUtc()
-          .difference(DateTime.parse(data['em'] as String));
+      final age = (now ?? DateTime.now()).toUtc().difference(
+        DateTime.parse(data['em'] as String),
+      );
       return age < maxAge;
     } catch (_) {
       return false;
@@ -105,7 +105,7 @@ class DeviceBlocked extends DeviceCheckResult {
 /// Identifica o aparelho atual e valida o limite de aparelhos em `public.perfis`.
 class DeviceService {
   DeviceService({SupabaseClient? client})
-      : _client = client ?? Supabase.instance.client;
+    : _client = client ?? Supabase.instance.client;
 
   final SupabaseClient _client;
   final DeviceInfoPlugin _deviceInfo = DeviceInfoPlugin();
@@ -150,8 +150,9 @@ class DeviceService {
   Future<DeviceCheckResult> checkAccess() async {
     final userId = _client.auth.currentUser?.id;
     try {
-      final result = await validateAndRegisterCurrentDevice()
-          .timeout(const Duration(seconds: 15));
+      final result = await validateAndRegisterCurrentDevice().timeout(
+        const Duration(seconds: 15),
+      );
       if (userId != null) {
         if (result is DeviceAuthorized) {
           await OfflineAccess.grant(userId);
@@ -231,8 +232,7 @@ class DeviceService {
     }
 
     final device = await getCurrentDevice();
-    final alreadyRegistered =
-        perfil.aparelhos.any((d) => d['id'] == device.id);
+    final alreadyRegistered = perfil.aparelhos.any((d) => d['id'] == device.id);
 
     if (alreadyRegistered) {
       return DeviceAuthorized(perfil, device.id);
@@ -258,7 +258,8 @@ class DeviceService {
 
     await _client
         .from('perfis')
-        .update({'aparelhos': updatedDevices}).eq('id', user.id);
+        .update({'aparelhos': updatedDevices})
+        .eq('id', user.id);
 
     final updatedPerfil = PerfilUsuario(
       id: perfil.id,

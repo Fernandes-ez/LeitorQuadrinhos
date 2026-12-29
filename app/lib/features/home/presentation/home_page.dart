@@ -228,7 +228,7 @@ class _HomePageState extends State<HomePage> {
         title: Text(
           'Avisos',
           style: Theme.of(context).textTheme.headlineLarge
-              ?.copyWith(fontSize: 28),
+              ?.copyWith(fontSize: 32),
         ),
       ),
       body: Align(

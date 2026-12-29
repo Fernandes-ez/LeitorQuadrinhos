@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../shared/text_utils.dart';
 import '../../../shared/widgets/smart_cover.dart';
 import 'saga_detail_page.dart';
 
@@ -136,11 +137,13 @@ class _MemberListsPageState extends State<MemberListsPage> {
         .select('id')
         .single();
 
-    await _client.from('listas_sagas').insert(
-      selected
-          .map((sid) => {'lista_id': created['id'], 'saga_id': sid})
-          .toList(),
-    );
+    await _client
+        .from('listas_sagas')
+        .insert(
+          selected
+              .map((sid) => {'lista_id': created['id'], 'saga_id': sid})
+              .toList(),
+        );
     if (mounted) setState(() => _future = _loadLists());
   }
 
@@ -162,9 +165,7 @@ class _MemberListsPageState extends State<MemberListsPage> {
           }
           final listas = snapshot.data ?? const [];
           if (listas.isEmpty) {
-            return const Center(
-              child: Text('Nenhuma lista criada ainda.'),
-            );
+            return const Center(child: Text('Nenhuma lista criada ainda.'));
           }
 
           return ListView.builder(
@@ -180,68 +181,62 @@ class _MemberListsPageState extends State<MemberListsPage> {
                   .map((s) => Map<String, dynamic>.from(s))
                   .toList();
 
-              return Card(
-                margin: const EdgeInsets.only(bottom: 14),
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 32),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      (l['titulo'] as String?) ?? 'Lista',
+                      style: theme.textTheme.titleLarge,
+                    ),
+                    if (autor != null)
                       Text(
-                        (l['titulo'] as String?) ?? 'Lista',
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.bold,
+                        '${countLabel(sagas.length, 'saga', 'sagas')}, por $autor',
+                        style: const TextStyle(
+                          fontSize: 15,
+                          color: AppTheme.textMuted,
                         ),
                       ),
-                      if (autor != null)
-                        Text(
-                          'por $autor • ${sagas.length} saga(s)',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: AppTheme.textMuted,
-                          ),
-                        ),
-                      if (((l['descricao'] as String?) ?? '').isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          l['descricao'] as String,
-                          style: const TextStyle(fontSize: 13),
-                        ),
-                      ],
-                      if (sagas.isNotEmpty) ...[
-                        const SizedBox(height: 10),
-                        SizedBox(
-                          height: 110,
-                          child: ListView.separated(
-                            scrollDirection: Axis.horizontal,
-                            itemCount: sagas.length,
-                            separatorBuilder: (_, _) =>
-                                const SizedBox(width: 8),
-                            itemBuilder: (_, sIdx) {
-                              final saga = sagas[sIdx];
-                              return InkWell(
-                                onTap: () => Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                    builder: (_) => SagaDetailPage(saga: saga),
-                                  ),
-                                ),
-                                child: SizedBox(
-                                  width: 74,
-                                  child: ClipRRect(
-                                    borderRadius: BorderRadius.circular(8),
-                                    child: SmartCover(
-                                      imageDriveId:
-                                          saga['capa_drive_id'] as String?,
-                                    ),
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                        ),
-                      ],
+                    if (((l['descricao'] as String?) ?? '').isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        l['descricao'] as String,
+                        style: const TextStyle(fontSize: 16),
+                      ),
                     ],
-                  ),
+                    if (sagas.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        height: 150,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: sagas.length,
+                          separatorBuilder: (_, _) => const SizedBox(width: 8),
+                          itemBuilder: (_, sIdx) {
+                            final saga = sagas[sIdx];
+                            return InkWell(
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => SagaDetailPage(saga: saga),
+                                ),
+                              ),
+                              child: SizedBox(
+                                width: 100,
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: SmartCover(
+                                    imageDriveId:
+                                        saga['capa_drive_id'] as String?,
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               );
             },

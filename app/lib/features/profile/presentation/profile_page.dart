@@ -184,7 +184,7 @@ class _ProfilePageState extends State<ProfilePage> {
                             child: Text(
                               'Perfil',
                               style: Theme.of(context).textTheme.headlineLarge
-                                  ?.copyWith(fontSize: 28),
+                                  ?.copyWith(fontSize: 32),
                             ),
                           ),
                           conta,

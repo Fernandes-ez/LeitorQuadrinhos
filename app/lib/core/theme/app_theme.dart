@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 /// Paleta editorial escura para leitura de quadrinhos e mangás.
 class AppTheme {
@@ -47,8 +46,10 @@ class AppTheme {
       onError: Colors.white,
     );
 
-    final bodyFont = GoogleFonts.plusJakartaSans().fontFamily;
-    final displayFont = GoogleFonts.spaceGrotesk().fontFamily;
+    // Barlow e a versão estreita dela, que lembra letreiro de capa. Vão no app
+    // para funcionar também sem internet.
+    const bodyFont = 'Barlow';
+    const displayFont = 'BarlowCondensed';
 
     return ThemeData(
       useMaterial3: true,
@@ -56,58 +57,54 @@ class AppTheme {
       colorScheme: scheme,
       scaffoldBackgroundColor: bgInk,
       fontFamily: bodyFont,
-      textTheme: ThemeData.dark().textTheme.apply(
+      textTheme: ThemeData.dark().textTheme
+          .apply(
             fontFamily: bodyFont,
             bodyColor: textPrimary,
             displayColor: textPrimary,
-          ).copyWith(
-        headlineLarge: TextStyle(
-          fontFamily: displayFont,
-          color: textPrimary,
-          fontSize: 30,
-          fontWeight: FontWeight.w700,
-          letterSpacing: -0.6,
-        ),
-        headlineMedium: TextStyle(
-          fontFamily: displayFont,
-          color: textPrimary,
-          fontSize: 24,
-          fontWeight: FontWeight.w700,
-          letterSpacing: -0.5,
-        ),
-        headlineSmall: TextStyle(
-          fontFamily: displayFont,
-          color: textPrimary,
-          fontSize: 21,
-          fontWeight: FontWeight.w700,
-          letterSpacing: -0.4,
-        ),
-        titleLarge: TextStyle(
-          fontFamily: displayFont,
-          color: textPrimary,
-          fontSize: 19,
-          fontWeight: FontWeight.w700,
-          letterSpacing: -0.3,
-        ),
-        titleMedium: TextStyle(
-          fontFamily: displayFont,
-          color: textPrimary,
-          fontSize: 16,
-          fontWeight: FontWeight.w700,
-          letterSpacing: -0.2,
-        ),
-      ),
+          )
+          .copyWith(
+            headlineLarge: const TextStyle(
+              fontFamily: displayFont,
+              color: textPrimary,
+              fontSize: 36,
+              fontWeight: FontWeight.w700,
+            ),
+            headlineMedium: const TextStyle(
+              fontFamily: displayFont,
+              color: textPrimary,
+              fontSize: 29,
+              fontWeight: FontWeight.w700,
+            ),
+            headlineSmall: const TextStyle(
+              fontFamily: displayFont,
+              color: textPrimary,
+              fontSize: 26,
+              fontWeight: FontWeight.w700,
+            ),
+            titleLarge: const TextStyle(
+              fontFamily: displayFont,
+              color: textPrimary,
+              fontSize: 23,
+              fontWeight: FontWeight.w700,
+            ),
+            titleMedium: const TextStyle(
+              fontFamily: displayFont,
+              color: textPrimary,
+              fontSize: 20,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
       appBarTheme: AppBarTheme(
         backgroundColor: bgInk,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         centerTitle: false,
-        titleTextStyle: TextStyle(
+        titleTextStyle: const TextStyle(
           fontFamily: displayFont,
           color: textPrimary,
-          fontSize: 19,
+          fontSize: 23,
           fontWeight: FontWeight.w700,
-          letterSpacing: -0.3,
         ),
       ),
       cardTheme: CardThemeData(
@@ -115,10 +112,7 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         margin: EdgeInsets.zero,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: const BorderSide(color: borderHairline, width: 1),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
       snackBarTheme: const SnackBarThemeData(
         backgroundColor: textPrimary,
@@ -129,7 +123,8 @@ class AppTheme {
           (s) => s.contains(WidgetState.selected) ? bgInk : textMuted,
         ),
         trackColor: WidgetStateProperty.resolveWith(
-          (s) => s.contains(WidgetState.selected) ? textPrimary : surfaceElevated,
+          (s) =>
+              s.contains(WidgetState.selected) ? textPrimary : surfaceElevated,
         ),
         trackOutlineColor: const WidgetStatePropertyAll(Color(0xFF6B7390)),
       ),
@@ -162,8 +157,19 @@ class AppTheme {
             borderRadius: BorderRadius.circular(12),
           ),
           textStyle: const TextStyle(
+            fontFamily: bodyFont,
+            fontSize: 16,
             fontWeight: FontWeight.w700,
-            letterSpacing: 0.1,
+          ),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: textPrimary,
+          textStyle: const TextStyle(
+            fontFamily: bodyFont,
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
           ),
         ),
       ),
@@ -192,9 +198,7 @@ class AppTheme {
         backgroundColor: surfaceElevated,
         selectedColor: accentColor.withValues(alpha: 0.2),
         side: const BorderSide(color: borderHairline),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         labelStyle: const TextStyle(fontSize: 12, color: textPrimary),
       ),
     );

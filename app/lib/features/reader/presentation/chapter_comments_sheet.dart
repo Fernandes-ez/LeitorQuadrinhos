@@ -326,7 +326,6 @@ class _ChapterCommentsSheetState extends State<_ChapterCommentsSheet> {
         decoration: BoxDecoration(
           color: isReply ? const Color(0xFF171A23) : AppTheme.surfaceElevated,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: AppTheme.borderHairline),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -338,24 +337,12 @@ class _ChapterCommentsSheetState extends State<_ChapterCommentsSheet> {
                   borderRadius: BorderRadius.circular(6),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 2),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          author,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 13,
-                            color: theme.colorScheme.primary,
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Icon(
-                          Icons.chevron_right_rounded,
-                          size: 14,
-                          color: theme.colorScheme.primary.withValues(alpha: 0.7),
-                        ),
-                      ],
+                    child: Text(
+                      author,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 15,
+                      ),
                     ),
                   ),
                 ),
@@ -363,28 +350,17 @@ class _ChapterCommentsSheetState extends State<_ChapterCommentsSheet> {
                 Text(
                   _formatDate(c['criado_em'] as String?),
                   style: const TextStyle(
-                    fontSize: 11,
+                    fontSize: 13,
                     color: AppTheme.textMuted,
                   ),
                 ),
                 if (isSpoiler) ...[
                   const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.error.withValues(alpha: 0.18),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Text(
-                      'SPOILER',
-                      style: TextStyle(
-                        fontSize: 9,
-                        fontWeight: FontWeight.w800,
-                        color: theme.colorScheme.error,
-                      ),
+                  Text(
+                    'com spoiler',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: theme.colorScheme.error,
                     ),
                   ),
                 ],
@@ -398,7 +374,7 @@ class _ChapterCommentsSheetState extends State<_ChapterCommentsSheet> {
               child: revealed
                   ? Text(
                       (c['texto'] as String?) ?? '',
-                      style: const TextStyle(fontSize: 14),
+                      style: const TextStyle(fontSize: 16),
                     )
                   : Stack(
                       alignment: Alignment.center,
@@ -416,14 +392,13 @@ class _ChapterCommentsSheetState extends State<_ChapterCommentsSheet> {
                             vertical: 4,
                           ),
                           decoration: BoxDecoration(
-                            color: AppTheme.bgInk.withValues(alpha: 0.85),
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: AppTheme.borderHairline),
+                            color: AppTheme.bgInk,
+                            borderRadius: BorderRadius.circular(6),
                           ),
                           child: const Text(
-                            'Spoiler — toque para revelar',
+                            'Toque para ver o spoiler',
                             style: TextStyle(
-                              fontSize: 11,
+                              fontSize: 14,
                               fontWeight: FontWeight.w600,
                             ),
                           ),
@@ -486,9 +461,20 @@ class _ChapterCommentsSheetState extends State<_ChapterCommentsSheet> {
                   ),
                 ),
                 const Spacer(),
-                const Text(
-                  'Segure p/ opções',
-                  style: TextStyle(fontSize: 10, color: AppTheme.textMuted),
+                IconButton(
+                  tooltip: 'Opções do comentário',
+                  icon: const Icon(
+                    Icons.more_horiz_rounded,
+                    size: 20,
+                    color: AppTheme.textMuted,
+                  ),
+                  onPressed: () => _showCommentOptions(
+                    c,
+                    rootParentId: rootParentId,
+                    authorName: author,
+                    isOwn: isOwn,
+                    isSpoiler: isSpoiler,
+                  ),
                 ),
               ],
             ),

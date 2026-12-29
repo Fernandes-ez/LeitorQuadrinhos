@@ -88,7 +88,7 @@ class ProfileHeader extends StatelessWidget {
               Text(
                 nome,
                 style: Theme.of(context).textTheme.headlineSmall
-                    ?.copyWith(fontSize: 24),
+                    ?.copyWith(fontSize: 28),
               ),
               Wrap(
                 spacing: 18,
@@ -176,7 +176,7 @@ class StatRow extends StatelessWidget {
                       child: Text(
                         valor,
                         style: Theme.of(context).textTheme.headlineSmall
-                            ?.copyWith(fontSize: 24),
+                            ?.copyWith(fontSize: 28),
                       ),
                     ),
                     const SizedBox(height: 4),

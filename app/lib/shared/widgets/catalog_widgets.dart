@@ -189,7 +189,7 @@ class SectionHeader extends StatelessWidget {
                 child: Text(
                   title,
                   style: Theme.of(context).textTheme.titleLarge
-                      ?.copyWith(fontSize: 20, height: 1.25),
+                      ?.copyWith(fontSize: 23, height: 1.25),
                 ),
               ),
             ),

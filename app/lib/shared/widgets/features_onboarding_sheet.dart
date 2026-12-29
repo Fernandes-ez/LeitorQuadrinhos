@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../core/theme/app_theme.dart';
+import 'sheets.dart';
 
 const _onboardingPrefKey = 'onboarding_v2_seen';
 
-/// Mostra o tour interativo das novidades apenas na primeira vez (ou sempre que `force` for true).
+/// Mostra o que o app faz apenas na primeira vez (ou sempre que `force` for true).
 Future<void> showFeaturesOnboardingIfNeeded(
   BuildContext context, {
   bool force = false,
@@ -14,261 +14,66 @@ Future<void> showFeaturesOnboardingIfNeeded(
   if (!force && (prefs.getBool(_onboardingPrefKey) ?? false)) return;
   if (!context.mounted) return;
 
-  await showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: AppTheme.surfaceCard,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-    ),
+  await showAppSheet<void>(
+    context,
     builder: (_) => const _FeaturesOnboardingSheet(),
   );
   await prefs.setBool(_onboardingPrefKey, true);
 }
 
-class _OnboardingSlide {
-  const _OnboardingSlide({
-    required this.badge,
-    required this.title,
-    required this.description,
-    required this.whereToFind,
-    required this.icon,
-  });
-
-  final String badge;
-  final String title;
-  final String description;
-  final String whereToFind;
-  final IconData icon;
-}
-
-class _FeaturesOnboardingSheet extends StatefulWidget {
+class _FeaturesOnboardingSheet extends StatelessWidget {
   const _FeaturesOnboardingSheet();
 
-  @override
-  State<_FeaturesOnboardingSheet> createState() =>
-      _FeaturesOnboardingSheetState();
-}
-
-class _FeaturesOnboardingSheetState extends State<_FeaturesOnboardingSheet> {
-  final _controller = PageController();
-  int _page = 0;
-
-  static const _slides = [
-    _OnboardingSlide(
-      badge: 'PERFIL',
-      title: 'Sagas favoritas e conquistas',
-      description:
-          'Escolha até quatro sagas para mostrar no seu perfil e acompanhe '
-          'quanto falta para cada conquista.',
-      whereToFind: 'Fica em Perfil.',
-      icon: Icons.star_rounded,
+  static const _novidades = [
+    (
+      'Sagas favoritas e conquistas',
+      'Escolha até quatro sagas para mostrar no seu perfil e acompanhe '
+          'quanto falta para cada conquista. Fica em Perfil.',
     ),
-    _OnboardingSlide(
-      badge: 'SAGA',
-      title: 'Sua opinião',
-      description:
-          'Diga se amou, curtiu ou não curtiu, escreva o que achou e marque o '
-          'clima da história.',
-      whereToFind: 'Fica na página da saga, em Avaliar.',
-      icon: Icons.rate_review_rounded,
+    (
+      'Sua opinião',
+      'Diga se amou, curtiu ou não curtiu, escreva o que achou e marque o '
+          'clima da história. Fica na página da saga, em Avaliar.',
     ),
-    _OnboardingSlide(
-      badge: 'CHAT',
-      title: 'Leitura conjunta',
-      description:
-          'Escolha uma saga para ler com um grupo ou uma pessoa e veja até '
-          'onde cada um já leu.',
-      whereToFind: 'Fica nas opções de cada conversa.',
-      icon: Icons.menu_book_rounded,
+    (
+      'Leitura conjunta',
+      'Escolha uma saga para ler com um grupo ou uma pessoa e veja até '
+          'onde cada um já leu. Fica nas opções de cada conversa.',
     ),
-    _OnboardingSlide(
-      badge: 'LEITOR',
-      title: 'Comentários e marcadores',
-      description:
-          'No fim da edição, veja o que o clube comentou e responda. Ao marcar '
-          'uma página, dá para guardar uma nota.',
-      whereToFind: 'Os marcadores ficam na Biblioteca.',
-      icon: Icons.bookmark_added_rounded,
+    (
+      'Comentários e marcadores',
+      'No fim da edição, veja o que o clube comentou e responda. Ao '
+          'marcar uma página, dá para guardar uma nota. Os marcadores ficam '
+          'na Biblioteca.',
     ),
-    _OnboardingSlide(
-      badge: 'LEITOR',
-      title: 'Leitura do seu jeito',
-      description:
-          'Vire a página tocando nas laterais ou com os botões de volume, '
-          'mude o sentido da leitura e diminua a luz à noite.',
-      whereToFind: 'Fica em Ajustes, dentro do leitor.',
-      icon: Icons.tune_rounded,
+    (
+      'Leitura do seu jeito',
+      'Vire a página tocando nas laterais ou com os botões de volume, '
+          'mude o sentido da leitura e diminua a luz à noite. Fica em '
+          'Ajustes, dentro do leitor.',
     ),
   ];
 
   @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isLast = _page == _slides.length - 1;
-
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: Colors.white24,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                Text(
-                  'Novidades do Alexandria',
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const Spacer(),
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('Pular'),
-                ),
-              ],
-            ),
-            SizedBox(
-              height: 270,
-              child: PageView.builder(
-                controller: _controller,
-                itemCount: _slides.length,
-                onPageChanged: (i) => setState(() => _page = i),
-                itemBuilder: (_, idx) {
-                  final s = _slides[idx];
-                  return Container(
-                    margin: const EdgeInsets.symmetric(vertical: 8),
-                    padding: const EdgeInsets.all(18),
-                    decoration: BoxDecoration(
-                      color: AppTheme.surfaceElevated,
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(
-                        color: theme.colorScheme.primary.withValues(alpha: 0.35),
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(10),
-                              decoration: BoxDecoration(
-                                color: theme.colorScheme.primary
-                                    .withValues(alpha: 0.16),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Icon(
-                                s.icon,
-                                color: theme.colorScheme.primary,
-                                size: 26,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Text(
-                                s.badge,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.bold,
-                                  letterSpacing: 0.8,
-                                  color: theme.colorScheme.primary,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 14),
-                        Text(
-                          s.title,
-                          style: theme.textTheme.titleLarge?.copyWith(
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          s.description,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: AppTheme.textPrimary.withValues(alpha: 0.9),
-                            height: 1.35,
-                          ),
-                        ),
-                        const Spacer(),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: Colors.black26,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            s.whereToFind,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: AppTheme.textMuted,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Row(
-                  children: List.generate(_slides.length, (i) {
-                    final active = i == _page;
-                    return AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
-                      margin: const EdgeInsets.only(right: 6),
-                      width: active ? 20 : 7,
-                      height: 7,
-                      decoration: BoxDecoration(
-                        color: active
-                            ? theme.colorScheme.primary
-                            : Colors.white24,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                    );
-                  }),
-                ),
-                const Spacer(),
-                FilledButton(
-                  onPressed: () {
-                    if (isLast) {
-                      Navigator.pop(context);
-                    } else {
-                      _controller.nextPage(
-                        duration: const Duration(milliseconds: 240),
-                        curve: Curves.easeOut,
-                      );
-                    }
-                  },
-                  child: Text(isLast ? 'Começar a usar' : 'Próximo'),
-                ),
-              ],
-            ),
-          ],
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('O que dá para fazer aqui', style: theme.textTheme.headlineMedium),
+        for (final (titulo, texto) in _novidades) ...[
+          const SizedBox(height: 18),
+          Text(titulo, style: theme.textTheme.titleMedium),
+          const SizedBox(height: 2),
+          Text(texto, style: const TextStyle(fontSize: 16, height: 1.4)),
+        ],
+        const SizedBox(height: 24),
+        FilledButton(
+          onPressed: () => Navigator.pop(context),
+          style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
+          child: const Text('Começar a usar'),
         ),
-      ),
+      ],
     );
   }
 }

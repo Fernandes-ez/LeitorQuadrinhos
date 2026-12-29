@@ -162,7 +162,7 @@ class LibraryPageState extends State<LibraryPage> {
                               child: Text(
                                 'Biblioteca',
                                 style: Theme.of(context).textTheme.headlineLarge
-                                    ?.copyWith(fontSize: 28),
+                                    ?.copyWith(fontSize: 32),
                               ),
                             )
                           else

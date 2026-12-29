@@ -9,14 +9,13 @@ void main() {
     await tester.pumpWidget(const LeitorQuadrinhosApp());
 
     expect(find.text('ALEXANDRIA'), findsOneWidget);
-    expect(find.text('COMICS'), findsOneWidget);
     expect(find.text('Entrar'), findsOneWidget);
-    expect(find.text('NOME'), findsNothing);
+    expect(find.text('Nome'), findsNothing);
 
     await tester.ensureVisible(find.text('Pedir para entrar no clube'));
     await tester.tap(find.text('Pedir para entrar no clube'));
     await tester.pump();
-    expect(find.text('NOME'), findsOneWidget);
+    expect(find.text('Nome'), findsOneWidget);
     expect(find.text('Entrar'), findsNothing);
 
     await tester.enterText(find.byType(TextFormField).at(2), '123');

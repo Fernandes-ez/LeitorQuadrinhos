@@ -183,7 +183,7 @@ class _SearchPageState extends State<SearchPage> {
                     child: Text(
                       'Buscar',
                       style: Theme.of(context).textTheme.headlineLarge
-                          ?.copyWith(fontSize: 28),
+                          ?.copyWith(fontSize: 32),
                     ),
                   ),
                 Padding(
@@ -272,7 +272,7 @@ class _SearchPageState extends State<SearchPage> {
                   ],
                 ),
                 style: Theme.of(context).textTheme.titleLarge
-                    ?.copyWith(fontSize: 18),
+                    ?.copyWith(fontSize: 21),
               ),
             ),
           ),
