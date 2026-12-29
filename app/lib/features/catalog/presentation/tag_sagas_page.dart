@@ -35,38 +35,41 @@ class _TagSagasPageState extends State<TagSagasPage> {
     final margin = pageMargin(context);
     return Scaffold(
       appBar: AppBar(title: Text(widget.tag)),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1200),
-          child: FutureBuilder(
-            future: _sagas,
-            builder: (context, snap) {
-              if (snap.connectionState != ConnectionState.done) {
-                return const Center(child: CircularProgressIndicator());
-              }
-              if (snap.hasError) {
-                return MessageState.error(
-                  onRetry: () => setState(() {
-                    _sagas = _load();
-                  }),
+      body: SafeArea(
+        top: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1200),
+            child: FutureBuilder(
+              future: _sagas,
+              builder: (context, snap) {
+                if (snap.connectionState != ConnectionState.done) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                if (snap.hasError) {
+                  return MessageState.error(
+                    onRetry: () => setState(() {
+                      _sagas = _load();
+                    }),
+                  );
+                }
+                final sagas = snap.data!;
+                return LayoutBuilder(
+                  builder: (context, box) => GridView.builder(
+                    padding: EdgeInsets.fromLTRB(margin, 8, margin, 24),
+                    gridDelegate: sagaGridDelegate(
+                      context,
+                      box.maxWidth - margin * 2,
+                    ),
+                    itemCount: sagas.length,
+                    itemBuilder: (context, i) => SagaCard(
+                      saga: sagas[i],
+                      subtitle: CatalogIndex.editoraOf(sagas[i]),
+                    ),
+                  ),
                 );
-              }
-              final sagas = snap.data!;
-              return LayoutBuilder(
-                builder: (context, box) => GridView.builder(
-                  padding: EdgeInsets.fromLTRB(margin, 8, margin, 24),
-                  gridDelegate: sagaGridDelegate(
-                    context,
-                    box.maxWidth - margin * 2,
-                  ),
-                  itemCount: sagas.length,
-                  itemBuilder: (context, i) => SagaCard(
-                    saga: sagas[i],
-                    subtitle: CatalogIndex.editoraOf(sagas[i]),
-                  ),
-                ),
-              );
-            },
+              },
+            ),
           ),
         ),
       ),

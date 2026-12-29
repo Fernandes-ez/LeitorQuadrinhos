@@ -74,102 +74,113 @@ class _ReadingOrderPageState extends State<ReadingOrderPage> {
 
     return Scaffold(
       appBar: AppBar(title: Text(titulo)),
-      body: FutureBuilder<List<Map<String, dynamic>>>(
-        future: _itemsFuture,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (snapshot.hasError) {
-            return Center(child: Text('Erro: ${snapshot.error}'));
-          }
-          final items = snapshot.data ?? const [];
-          if (items.isEmpty) {
-            return const Center(
-              child: Text('Nenhum capítulo nesta ordem de leitura ainda.'),
-            );
-          }
+      body: SafeArea(
+        top: false,
+        child: FutureBuilder<List<Map<String, dynamic>>>(
+          future: _itemsFuture,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState != ConnectionState.done) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            if (snapshot.hasError) {
+              return Center(child: Text('Erro: ${snapshot.error}'));
+            }
+            final items = snapshot.data ?? const [];
+            if (items.isEmpty) {
+              return const Center(
+                child: Text('Nenhum capítulo nesta ordem de leitura ainda.'),
+              );
+            }
 
-          final doneCount = items
-              .where(
-                (r) => _completedIds.contains((r['capitulos'] as Map?)?['id']),
-              )
-              .length;
-          final progress = items.isEmpty ? 0.0 : doneCount / items.length;
+            final doneCount = items
+                .where(
+                  (r) =>
+                      _completedIds.contains((r['capitulos'] as Map?)?['id']),
+                )
+                .length;
+            final progress = items.isEmpty ? 0.0 : doneCount / items.length;
 
-          final fila = items
-              .map((r) => Map<String, dynamic>.from(r['capitulos'] as Map))
-              .toList();
+            final fila = items
+                .map((r) => Map<String, dynamic>.from(r['capitulos'] as Map))
+                .toList();
 
-          return ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              if (descricao.isNotEmpty) ...[
-                Text(descricao, style: theme.textTheme.bodyMedium),
-                const SizedBox(height: 12),
-              ],
-              Text(
-                doneCount == items.length && items.isNotEmpty
-                    ? 'Você leu tudo'
-                    : 'Você leu $doneCount de ${items.length}',
-                style: theme.textTheme.headlineSmall,
-              ),
-              const SizedBox(height: 10),
-              LinearProgressIndicator(
-                value: progress,
-                minHeight: 10,
-                color: AppTheme.textPrimary,
-                backgroundColor: AppTheme.surfaceElevated,
-              ),
-              const SizedBox(height: 16),
-              ...List.generate(items.length, (idx) {
-                final item = items[idx];
-                final cap = Map<String, dynamic>.from(item['capitulos'] as Map);
-                final saga = cap['sagas'] as Map?;
-                final capId = cap['id'] as String;
-                final isDone = _completedIds.contains(capId);
-                final nota = (item['nota'] as String?) ?? '';
+            return ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                if (descricao.isNotEmpty) ...[
+                  Text(descricao, style: theme.textTheme.bodyMedium),
+                  const SizedBox(height: 12),
+                ],
+                Text(
+                  doneCount == items.length && items.isNotEmpty
+                      ? 'Você leu tudo'
+                      : 'Você leu $doneCount de ${items.length}',
+                  style: theme.textTheme.headlineSmall,
+                ),
+                const SizedBox(height: 10),
+                LinearProgressIndicator(
+                  value: progress,
+                  minHeight: 10,
+                  color: AppTheme.textPrimary,
+                  backgroundColor: AppTheme.surfaceElevated,
+                ),
+                const SizedBox(height: 16),
+                ...List.generate(items.length, (idx) {
+                  final item = items[idx];
+                  final cap = Map<String, dynamic>.from(
+                    item['capitulos'] as Map,
+                  );
+                  final saga = cap['sagas'] as Map?;
+                  final capId = cap['id'] as String;
+                  final isDone = _completedIds.contains(capId);
+                  final nota = (item['nota'] as String?) ?? '';
 
-                return ListTile(
-                  contentPadding: const EdgeInsets.symmetric(vertical: 4),
-                  leading: SizedBox(
-                    width: 44,
-                    height: 60,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(6),
-                      child: SmartCover(
-                        imageDriveId: saga?['capa_drive_id'] as String?,
-                        fallbackChapterFileId: cap['drive_file_id'] as String?,
+                  return ListTile(
+                    contentPadding: const EdgeInsets.symmetric(vertical: 4),
+                    leading: SizedBox(
+                      width: 44,
+                      height: 60,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(6),
+                        child: SmartCover(
+                          imageDriveId: saga?['capa_drive_id'] as String?,
+                          fallbackChapterFileId:
+                              cap['drive_file_id'] as String?,
+                        ),
                       ),
                     ),
-                  ),
-                  title: Text(
-                    '${idx + 1}. ${(saga?['titulo'] as String?) ?? ''}, '
-                    '${(cap['titulo'] as String?) ?? 'edição ${cap['numero']}'}',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  subtitle: nota.isNotEmpty
-                      ? Text(nota, maxLines: 1, overflow: TextOverflow.ellipsis)
-                      : null,
-                  trailing: isDone
-                      ? const Icon(Icons.check_rounded, semanticLabel: 'Lida')
-                      : null,
-                  onTap: () async {
-                    await Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => ReaderPage(capitulo: cap, fila: fila),
-                      ),
-                    );
-                    if (mounted) {
-                      setState(() => _itemsFuture = _loadItems());
-                    }
-                  },
-                );
-              }),
-            ],
-          );
-        },
+                    title: Text(
+                      '${idx + 1}. ${(saga?['titulo'] as String?) ?? ''}, '
+                      '${(cap['titulo'] as String?) ?? 'edição ${cap['numero']}'}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: nota.isNotEmpty
+                        ? Text(
+                            nota,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          )
+                        : null,
+                    trailing: isDone
+                        ? const Icon(Icons.check_rounded, semanticLabel: 'Lida')
+                        : null,
+                    onTap: () async {
+                      await Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => ReaderPage(capitulo: cap, fila: fila),
+                        ),
+                      );
+                      if (mounted) {
+                        setState(() => _itemsFuture = _loadItems());
+                      }
+                    },
+                  );
+                }),
+              ],
+            );
+          },
+        ),
       ),
     );
   }

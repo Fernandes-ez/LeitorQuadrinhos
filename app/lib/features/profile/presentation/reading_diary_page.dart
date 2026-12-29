@@ -107,87 +107,93 @@ class _ReadingDiaryPageState extends State<ReadingDiaryPage> {
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('Diário de leitura')),
-      body: FutureBuilder(
-        future: _future,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          final data = snapshot.data!;
-          final pct = data.goal > 0
-              ? (data.yearCompleted / data.goal).clamp(0.0, 1.0)
-              : 0.0;
+      body: SafeArea(
+        top: false,
+        child: FutureBuilder(
+          future: _future,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState != ConnectionState.done) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            final data = snapshot.data!;
+            final pct = data.goal > 0
+                ? (data.yearCompleted / data.goal).clamp(0.0, 1.0)
+                : 0.0;
 
-          return ListView(
-            padding: const EdgeInsets.all(20),
-            children: [
-              Text(
-                data.goal > 0
-                    ? '${data.yearCompleted} de ${data.goal} edições em '
-                          '${DateTime.now().year}'
-                    : 'Quantas edições você quer ler em '
-                          '${DateTime.now().year}?',
-                style: theme.textTheme.headlineMedium,
-              ),
-              if (data.goal > 0) ...[
-                const SizedBox(height: 12),
-                LinearProgressIndicator(
-                  value: pct,
-                  minHeight: 10,
-                  color: AppTheme.textPrimary,
-                  backgroundColor: AppTheme.surfaceElevated,
+            return ListView(
+              padding: const EdgeInsets.all(20),
+              children: [
+                Text(
+                  data.goal > 0
+                      ? '${data.yearCompleted} de ${data.goal} edições em '
+                            '${DateTime.now().year}'
+                      : 'Quantas edições você quer ler em '
+                            '${DateTime.now().year}?',
+                  style: theme.textTheme.headlineMedium,
                 ),
-              ],
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(
-                  onPressed: () => _editGoal(data.goal),
-                  style: TextButton.styleFrom(padding: EdgeInsets.zero),
-                  child: Text(data.goal > 0 ? 'Mudar a meta' : 'Definir meta'),
+                if (data.goal > 0) ...[
+                  const SizedBox(height: 12),
+                  LinearProgressIndicator(
+                    value: pct,
+                    minHeight: 10,
+                    color: AppTheme.textPrimary,
+                    backgroundColor: AppTheme.surfaceElevated,
+                  ),
+                ],
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: () => _editGoal(data.goal),
+                    style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                    child: Text(
+                      data.goal > 0 ? 'Mudar a meta' : 'Definir meta',
+                    ),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 18),
-              Text('O que você leu', style: theme.textTheme.titleLarge),
-              const SizedBox(height: 8),
-              if (data.entries.isEmpty)
-                const Text(
-                  'Nenhuma leitura registrada ainda.',
-                  style: TextStyle(color: AppTheme.textMuted),
-                )
-              else
-                ...data.entries.map((e) {
-                  final cap = e['capitulos'] as Map<String, dynamic>?;
-                  final saga = cap?['sagas'] as Map<String, dynamic>?;
-                  final done = e['concluido'] == true;
-                  return ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(
-                      [
-                        (saga?['titulo'] as String?) ?? 'Saga',
-                        if (cap?['numero'] != null) 'edição ${cap!['numero']}',
-                      ].join(', '),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: Text(
-                      '${done ? 'Terminou' : 'Parou na página ${e['pagina_atual'] ?? 1}'}'
-                      ' em ${_formatDay(e['atualizado_em'] as String?)}',
-                    ),
-                    onTap: cap == null
-                        ? null
-                        : () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => ReaderPage(
-                                capitulo: Map<String, dynamic>.from(cap),
+                const SizedBox(height: 18),
+                Text('O que você leu', style: theme.textTheme.titleLarge),
+                const SizedBox(height: 8),
+                if (data.entries.isEmpty)
+                  const Text(
+                    'Nenhuma leitura registrada ainda.',
+                    style: TextStyle(color: AppTheme.textMuted),
+                  )
+                else
+                  ...data.entries.map((e) {
+                    final cap = e['capitulos'] as Map<String, dynamic>?;
+                    final saga = cap?['sagas'] as Map<String, dynamic>?;
+                    final done = e['concluido'] == true;
+                    return ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        [
+                          (saga?['titulo'] as String?) ?? 'Saga',
+                          if (cap?['numero'] != null)
+                            'edição ${cap!['numero']}',
+                        ].join(', '),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: Text(
+                        '${done ? 'Terminou' : 'Parou na página ${e['pagina_atual'] ?? 1}'}'
+                        ' em ${_formatDay(e['atualizado_em'] as String?)}',
+                      ),
+                      onTap: cap == null
+                          ? null
+                          : () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => ReaderPage(
+                                  capitulo: Map<String, dynamic>.from(cap),
+                                ),
                               ),
                             ),
-                          ),
-                  );
-                }),
-            ],
-          );
-        },
+                    );
+                  }),
+              ],
+            );
+          },
+        ),
       ),
     );
   }

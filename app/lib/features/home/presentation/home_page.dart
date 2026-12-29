@@ -175,7 +175,7 @@ class _HomePageState extends State<HomePage> {
       MaterialPageRoute<void>(
         builder: (_) => Scaffold(
           appBar: AppBar(title: const Text('Avisos')),
-          body: _notifications(),
+          body: SafeArea(top: false, child: _notifications()),
         ),
       ),
     );
@@ -277,7 +277,9 @@ class _HomePageState extends State<HomePage> {
                     badge: _badge,
                     onSelect: _select,
                   ),
-                  Expanded(child: body),
+                  Expanded(
+                    child: SafeArea(top: false, left: false, child: body),
+                  ),
                 ],
               )
             : body,

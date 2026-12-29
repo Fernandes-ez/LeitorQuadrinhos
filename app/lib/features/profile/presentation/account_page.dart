@@ -68,51 +68,54 @@ class _AccountPageState extends State<AccountPage> {
     final aparelhos = widget.perfil.aparelhos;
     return Scaffold(
       appBar: AppBar(title: const Text('Conta')),
-      body: Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 640),
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
-            children: [
-              Text('Acesso', style: titulo),
-              const SizedBox(height: 6),
-              const Text('E-mail', style: _muted),
-              Text(
-                Supabase.instance.client.auth.currentUser?.email ?? '',
-                style: const TextStyle(fontSize: 16),
-              ),
-              const SizedBox(height: 28),
-              Text('Aparelhos', style: titulo),
-              const SizedBox(height: 6),
-              Text(
-                widget.perfil.hasUnlimitedDevices
-                    ? 'Você pode entrar em quantos aparelhos quiser.'
-                    : 'Você usa ${aparelhos.length} de '
-                          '${widget.perfil.limiteAparelhos} aparelhos. Para '
-                          'liberar um lugar, fale com a administração do clube.',
-                style: _muted,
-              ),
-              const SizedBox(height: 6),
-              for (final a in aparelhos) _device(a),
-              const SizedBox(height: 22),
-              Text('O app', style: titulo),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                minTileHeight: 56,
-                title: const Text('Ver o que o app faz'),
-                trailing: Text(_version, style: _muted),
-                onTap: () =>
-                    showFeaturesOnboardingIfNeeded(context, force: true),
-              ),
-              const SizedBox(height: 22),
-              OutlinedButton.icon(
-                onPressed: _signOut,
-                style: secondaryButtonStyle,
-                icon: const Icon(Icons.logout_rounded, size: 20),
-                label: const Text('Sair da conta'),
-              ),
-            ],
+      body: SafeArea(
+        top: false,
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+              children: [
+                Text('Acesso', style: titulo),
+                const SizedBox(height: 6),
+                const Text('E-mail', style: _muted),
+                Text(
+                  Supabase.instance.client.auth.currentUser?.email ?? '',
+                  style: const TextStyle(fontSize: 16),
+                ),
+                const SizedBox(height: 28),
+                Text('Aparelhos', style: titulo),
+                const SizedBox(height: 6),
+                Text(
+                  widget.perfil.hasUnlimitedDevices
+                      ? 'Você pode entrar em quantos aparelhos quiser.'
+                      : 'Você usa ${aparelhos.length} de '
+                            '${widget.perfil.limiteAparelhos} aparelhos. Para '
+                            'liberar um lugar, fale com a administração do clube.',
+                  style: _muted,
+                ),
+                const SizedBox(height: 6),
+                for (final a in aparelhos) _device(a),
+                const SizedBox(height: 22),
+                Text('O app', style: titulo),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  minTileHeight: 56,
+                  title: const Text('Ver o que o app faz'),
+                  trailing: Text(_version, style: _muted),
+                  onTap: () =>
+                      showFeaturesOnboardingIfNeeded(context, force: true),
+                ),
+                const SizedBox(height: 22),
+                OutlinedButton.icon(
+                  onPressed: _signOut,
+                  style: secondaryButtonStyle,
+                  icon: const Icon(Icons.logout_rounded, size: 20),
+                  label: const Text('Sair da conta'),
+                ),
+              ],
+            ),
           ),
         ),
       ),

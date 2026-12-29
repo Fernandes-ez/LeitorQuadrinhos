@@ -6,7 +6,17 @@ import '../../library/data/library_service.dart' show Json;
 
 export '../../library/data/library_service.dart' show Json;
 
-enum NoticeKind { reply, comment, like, follower, release, weekly, signup }
+enum NoticeKind {
+  reply,
+  comment,
+  like,
+  follower,
+  release,
+  weekly,
+  signup,
+  request,
+  answer,
+}
 
 /// Um aviso pronto para a tela: "[destaque] [texto]".
 class Notice {
@@ -167,6 +177,8 @@ class NoticesService {
       _releases(inicio),
       _weekly(inicio),
       _signups(inicio),
+      _requests(inicio),
+      _answers(inicio),
     ];
     final listas = await Future.wait([
       for (final p in partes)
@@ -423,6 +435,59 @@ class NoticesService {
           citacao: (r['mensagem'] as String?) ?? '',
           criadoEm: r['criado_em'] as String,
           pessoa: {'id': r['id'], 'nome': r['nome']},
+        ),
+    ];
+  }
+
+  /// Edições que os membros pediram. Só o administrador vê as dos outros.
+  Future<List<Notice>> _requests(String desde) async {
+    final rows = await _client
+        .from('pedidos_acervo')
+        .select(
+          'usuario_id, titulo, criado_em, '
+          'perfis!pedidos_acervo_usuario_id_fkey(nome, avatar_url)',
+        )
+        .eq('status', 'aberto')
+        .neq('usuario_id', _uid)
+        .gt('criado_em', desde)
+        .order('criado_em', ascending: false)
+        .limit(50);
+    return [
+      for (final r in rows)
+        Notice(
+          kind: NoticeKind.request,
+          destaque: _pessoa(r, 'usuario_id')['nome'] as String,
+          texto: 'pediu uma edição para o acervo',
+          citacao: r['titulo'] as String,
+          criadoEm: r['criado_em'] as String,
+          pessoa: _pessoa(r, 'usuario_id'),
+        ),
+    ];
+  }
+
+  /// Respostas da administração ao que a pessoa pediu.
+  Future<List<Notice>> _answers(String desde) async {
+    final rows = await _client
+        .from('pedidos_acervo')
+        .select(
+          'titulo, status, respondido_em, respondido_por, '
+          'perfis!pedidos_acervo_respondido_por_fkey(nome, avatar_url)',
+        )
+        .eq('usuario_id', _uid)
+        .neq('status', 'aberto')
+        .gt('respondido_em', desde)
+        .order('respondido_em', ascending: false)
+        .limit(50);
+    return [
+      for (final r in rows)
+        Notice(
+          kind: NoticeKind.answer,
+          destaque: r['titulo'] as String,
+          texto: r['status'] == 'adicionado'
+              ? 'já está no acervo, como você pediu'
+              : 'não vai entrar no acervo por enquanto',
+          criadoEm: r['respondido_em'] as String,
+          pessoa: _pessoa(r, 'respondido_por'),
         ),
     ];
   }

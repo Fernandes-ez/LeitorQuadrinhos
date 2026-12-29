@@ -9,10 +9,7 @@ import 'sagas_page.dart';
 
 /// Página de uma editora: sagas e eventos no topo, personagens embaixo.
 class PersonagensPage extends StatefulWidget {
-  const PersonagensPage({
-    super.key,
-    required this.editora,
-  });
+  const PersonagensPage({super.key, required this.editora});
 
   final Map<String, dynamic> editora;
 
@@ -49,17 +46,20 @@ class _PersonagensPageState extends State<PersonagensPage> {
 
     return Scaffold(
       appBar: AppBar(title: Text(nome)),
-      body: FutureBuilder<List<Map<String, dynamic>>>(
-        future: _personagensFuture,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (snapshot.hasError) {
-            return Center(child: Text('Erro: ${snapshot.error}'));
-          }
-          return EditoraView(personagens: snapshot.data ?? const []);
-        },
+      body: SafeArea(
+        top: false,
+        child: FutureBuilder<List<Map<String, dynamic>>>(
+          future: _personagensFuture,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState != ConnectionState.done) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            if (snapshot.hasError) {
+              return Center(child: Text('Erro: ${snapshot.error}'));
+            }
+            return EditoraView(personagens: snapshot.data ?? const []);
+          },
+        ),
       ),
     );
   }
@@ -222,7 +222,8 @@ class _EditoraViewState extends State<EditoraView> {
     final cover = _resolveCover(personagem);
     final sagas = (personagem['sagas'] as List<dynamic>?) ?? const [];
     final sagasCount = sagas.length;
-    final isDirectSingleSaga = sagasCount == 1 &&
+    final isDirectSingleSaga =
+        sagasCount == 1 &&
         (sagas.first as Map)['drive_folder_id'] ==
             personagem['drive_folder_id'];
     return Card(
@@ -232,9 +233,7 @@ class _EditoraViewState extends State<EditoraView> {
           MaterialPageRoute(
             builder: (_) => isDirectSingleSaga
                 ? SagaDetailPage(
-                    saga: Map<String, dynamic>.from(
-                      sagas.first as Map,
-                    ),
+                    saga: Map<String, dynamic>.from(sagas.first as Map),
                   )
                 : SagasPage(personagem: personagem),
           ),
@@ -253,10 +252,7 @@ class _EditoraViewState extends State<EditoraView> {
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
                   stops: [0.45, 1.0],
-                  colors: [
-                    Colors.transparent,
-                    Color(0xEA0A0B0E),
-                  ],
+                  colors: [Colors.transparent, Color(0xEA0A0B0E)],
                 ),
               ),
             ),

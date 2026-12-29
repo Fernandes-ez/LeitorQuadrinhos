@@ -157,91 +157,95 @@ class _MemberListsPageState extends State<MemberListsPage> {
         icon: const Icon(Icons.playlist_add_rounded),
         label: const Text('Nova Lista'),
       ),
-      body: FutureBuilder<List<Map<String, dynamic>>>(
-        future: _future,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          final listas = snapshot.data ?? const [];
-          if (listas.isEmpty) {
-            return const Center(child: Text('Nenhuma lista criada ainda.'));
-          }
+      body: SafeArea(
+        top: false,
+        child: FutureBuilder<List<Map<String, dynamic>>>(
+          future: _future,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState != ConnectionState.done) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            final listas = snapshot.data ?? const [];
+            if (listas.isEmpty) {
+              return const Center(child: Text('Nenhuma lista criada ainda.'));
+            }
 
-          return ListView.builder(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
-            itemCount: listas.length,
-            itemBuilder: (_, idx) {
-              final l = listas[idx];
-              final autor = (l['perfis'] as Map?)?['nome'] as String?;
-              final links = (l['listas_sagas'] as List<dynamic>?) ?? const [];
-              final sagas = links
-                  .map((e) => (e as Map)['sagas'])
-                  .whereType<Map>()
-                  .map((s) => Map<String, dynamic>.from(s))
-                  .toList();
+            return ListView.builder(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
+              itemCount: listas.length,
+              itemBuilder: (_, idx) {
+                final l = listas[idx];
+                final autor = (l['perfis'] as Map?)?['nome'] as String?;
+                final links = (l['listas_sagas'] as List<dynamic>?) ?? const [];
+                final sagas = links
+                    .map((e) => (e as Map)['sagas'])
+                    .whereType<Map>()
+                    .map((s) => Map<String, dynamic>.from(s))
+                    .toList();
 
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 32),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      (l['titulo'] as String?) ?? 'Lista',
-                      style: theme.textTheme.titleLarge,
-                    ),
-                    if (autor != null)
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 32),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
                       Text(
-                        '${countLabel(sagas.length, 'saga', 'sagas')}, por $autor',
-                        style: const TextStyle(
-                          fontSize: 15,
-                          color: AppTheme.textMuted,
+                        (l['titulo'] as String?) ?? 'Lista',
+                        style: theme.textTheme.titleLarge,
+                      ),
+                      if (autor != null)
+                        Text(
+                          '${countLabel(sagas.length, 'saga', 'sagas')}, por $autor',
+                          style: const TextStyle(
+                            fontSize: 15,
+                            color: AppTheme.textMuted,
+                          ),
                         ),
-                      ),
-                    if (((l['descricao'] as String?) ?? '').isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        l['descricao'] as String,
-                        style: const TextStyle(fontSize: 16),
-                      ),
-                    ],
-                    if (sagas.isNotEmpty) ...[
-                      const SizedBox(height: 10),
-                      SizedBox(
-                        height: 150,
-                        child: ListView.separated(
-                          scrollDirection: Axis.horizontal,
-                          itemCount: sagas.length,
-                          separatorBuilder: (_, _) => const SizedBox(width: 8),
-                          itemBuilder: (_, sIdx) {
-                            final saga = sagas[sIdx];
-                            return InkWell(
-                              onTap: () => Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => SagaDetailPage(saga: saga),
-                                ),
-                              ),
-                              child: SizedBox(
-                                width: 100,
-                                child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(8),
-                                  child: SmartCover(
-                                    imageDriveId:
-                                        saga['capa_drive_id'] as String?,
+                      if (((l['descricao'] as String?) ?? '').isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          l['descricao'] as String,
+                          style: const TextStyle(fontSize: 16),
+                        ),
+                      ],
+                      if (sagas.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          height: 150,
+                          child: ListView.separated(
+                            scrollDirection: Axis.horizontal,
+                            itemCount: sagas.length,
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(width: 8),
+                            itemBuilder: (_, sIdx) {
+                              final saga = sagas[sIdx];
+                              return InkWell(
+                                onTap: () => Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => SagaDetailPage(saga: saga),
                                   ),
                                 ),
-                              ),
-                            );
-                          },
+                                child: SizedBox(
+                                  width: 100,
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: SmartCover(
+                                      imageDriveId:
+                                          saga['capa_drive_id'] as String?,
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
                         ),
-                      ),
+                      ],
                     ],
-                  ],
-                ),
-              );
-            },
-          );
-        },
+                  ),
+                );
+              },
+            );
+          },
+        ),
       ),
     );
   }

@@ -4,6 +4,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../shared/widgets/confirm_dialog.dart';
 
 import '../../auth/data/device_service.dart';
+import 'edition_requests_section.dart';
+import 'members_tab.dart';
 import 'signup_requests_section.dart';
 
 /// Painel exclusivo do administrador: escaneador do Drive, criação de membros e aparelhos.
@@ -18,13 +20,14 @@ class _AdminPageState extends State<AdminPage> {
   final _client = Supabase.instance.client;
   bool _scanning = false;
   String? _scanResult;
-  late Future<List<PerfilUsuario>> _perfisFuture;
+
+  /// Muda quando um pedido vira membro, para a aba recarregar.
+  int _membersVersion = 0;
   late Future<List<Map<String, dynamic>>> _editorasFuture;
 
   @override
   void initState() {
     super.initState();
-    _perfisFuture = _loadPerfis();
     _editorasFuture = _loadEditoras();
   }
 
@@ -44,16 +47,6 @@ class _AdminPageState extends State<AdminPage> {
     if (mounted) {
       setState(() => _editorasFuture = _loadEditoras());
     }
-  }
-
-  Future<List<PerfilUsuario>> _loadPerfis() async {
-    final rows = await _client
-        .from('perfis')
-        .select()
-        .order('criado_em', ascending: true);
-    return (rows as List<dynamic>)
-        .map((e) => PerfilUsuario.fromMap(Map<String, dynamic>.from(e as Map)))
-        .toList();
   }
 
   Future<void> _runDriveScan() async {
@@ -200,7 +193,6 @@ class _AdminPageState extends State<AdminPage> {
                         );
                         if (ctx.mounted) Navigator.of(ctx).pop();
                         if (mounted) {
-                          setState(() => _perfisFuture = _loadPerfis());
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
                               content: Text(
@@ -533,7 +525,6 @@ class _AdminPageState extends State<AdminPage> {
         .from('perfis')
         .update({'aparelhos': <Map<String, dynamic>>[]})
         .eq('id', perfil.id);
-    setState(() => _perfisFuture = _loadPerfis());
   }
 
   Future<void> _toggleAtivo(PerfilUsuario perfil) async {
@@ -550,7 +541,6 @@ class _AdminPageState extends State<AdminPage> {
         .from('perfis')
         .update({'ativo': !perfil.ativo})
         .eq('id', perfil.id);
-    setState(() => _perfisFuture = _loadPerfis());
   }
 
   Future<void> _showEditDeviceLimitDialog(PerfilUsuario perfil) async {
@@ -642,7 +632,6 @@ class _AdminPageState extends State<AdminPage> {
     );
     limiteCtrl.dispose();
     if (saved == true && mounted) {
-      setState(() => _perfisFuture = _loadPerfis());
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Limite de aparelhos de "${perfil.nome}" atualizado!'),
@@ -992,118 +981,138 @@ class _AdminPageState extends State<AdminPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final titulo = theme.textTheme.titleLarge;
+    Widget lista(List<Widget> children) => ListView(
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
+      children: children,
+    );
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Painel Admin')),
-      body: SafeArea(
-        top: false,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 760),
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
-              children: [
-                SignupRequestsSection(
-                  onAccepted: () =>
-                      setState(() => _perfisFuture = _loadPerfis()),
-                ),
-                const SizedBox(height: 32),
-                Row(
-                  children: [
-                    Expanded(child: Text('Membros', style: titulo)),
-                    TextButton(
-                      onPressed: _showCreateUserDialog,
-                      child: const Text('Criar conta'),
+    return DefaultTabController(
+      length: 3,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Painel Admin'),
+          bottom: const TabBar(
+            tabs: [
+              Tab(text: 'Pedidos'),
+              Tab(text: 'Membros'),
+              Tab(text: 'Clube'),
+            ],
+          ),
+        ),
+        body: SafeArea(
+          top: false,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 760),
+              child: TabBarView(
+                children: [
+                  lista([
+                    SignupRequestsSection(
+                      onAccepted: () => setState(() => _membersVersion++),
                     ),
-                  ],
-                ),
-                _members(theme),
-                const SizedBox(height: 32),
-                Text('Publicar no clube', style: titulo),
-                const SizedBox(height: 4),
-                _action(
-                  'Leitura da semana',
-                  'A saga em destaque no Início, com o progresso de cada um',
-                  _showWeeklyPickDialog,
-                ),
-                _action(
-                  'Enquete da semana',
-                  'Votação no Feed entre 2 e 4 sagas',
-                  _showCreatePollDialog,
-                ),
-                _action(
-                  'Lista de sagas',
-                  'Uma seleção recomendada no Início',
-                  _showCreateListDialog,
-                ),
-                _action(
-                  'Ordem de leitura',
-                  'Um guia de edições que passa por várias sagas',
-                  _showCreateReadingOrderDialog,
-                ),
-                _action(
-                  'Nova versão do app',
-                  'Avisa quem usa Android e leva ao arquivo no Drive',
-                  _showPublishVersionDialog,
-                ),
-                const SizedBox(height: 32),
-                Text('Acervo', style: titulo),
-                const SizedBox(height: 4),
-                Text(
-                  _scanResult ??
-                      'Procura no Google Drive as edições que chegaram e as '
-                          'que saíram.',
-                  style: const TextStyle(fontSize: 15, height: 1.4),
-                ),
-                const SizedBox(height: 12),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: FilledButton(
-                    onPressed: _scanning ? null : _runDriveScan,
-                    child: Text(_scanning ? 'Procurando…' : 'Atualizar acervo'),
+                    const SizedBox(height: 32),
+                    const EditionRequestsSection(),
+                  ]),
+                  MembersTab(
+                    key: ValueKey(_membersVersion),
+                    onCreate: _showCreateUserDialog,
+                    onLimit: _showEditDeviceLimitDialog,
+                    onReset: _resetDevices,
+                    onToggle: _toggleAtivo,
                   ),
-                ),
-                const SizedBox(height: 20),
-                FutureBuilder<List<Map<String, dynamic>>>(
-                  future: _editorasFuture,
-                  builder: (context, snapshot) {
-                    if (snapshot.connectionState != ConnectionState.done) {
-                      return const SizedBox.shrink();
-                    }
-                    if (snapshot.hasError) {
-                      return Text(
-                        'Não deu para carregar as editoras.',
-                        style: TextStyle(color: theme.colorScheme.error),
-                      );
-                    }
-                    final editoras = snapshot.data ?? const [];
-                    if (editoras.isEmpty) {
-                      return const Text('Nenhuma editora escaneada ainda.');
-                    }
-                    return Column(
-                      children: editoras.map((ed) {
-                        final tipo = (ed['tipo'] as String?) ?? 'hq';
-                        return ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: Text((ed['nome'] as String?) ?? 'Editora'),
-                          trailing: SegmentedButton<String>(
-                            segments: const [
-                              ButtonSegment(value: 'hq', label: Text('HQ')),
-                              ButtonSegment(
-                                value: 'manga',
-                                label: Text('Mangá'),
+                  lista([
+                    Text('Publicar no clube', style: titulo),
+                    const SizedBox(height: 4),
+                    _action(
+                      'Leitura da semana',
+                      'A saga em destaque no Início, com o progresso de cada um',
+                      _showWeeklyPickDialog,
+                    ),
+                    _action(
+                      'Enquete da semana',
+                      'Votação no Feed entre 2 e 4 sagas',
+                      _showCreatePollDialog,
+                    ),
+                    _action(
+                      'Lista de sagas',
+                      'Uma seleção recomendada no Início',
+                      _showCreateListDialog,
+                    ),
+                    _action(
+                      'Ordem de leitura',
+                      'Um guia de edições que passa por várias sagas',
+                      _showCreateReadingOrderDialog,
+                    ),
+                    _action(
+                      'Nova versão do app',
+                      'Avisa quem usa Android e leva ao arquivo no Drive',
+                      _showPublishVersionDialog,
+                    ),
+
+                    const SizedBox(height: 32),
+                    Text('Acervo', style: titulo),
+                    const SizedBox(height: 4),
+                    Text(
+                      _scanResult ??
+                          'Procura no Google Drive as edições que chegaram e as '
+                              'que saíram.',
+                      style: const TextStyle(fontSize: 15, height: 1.4),
+                    ),
+                    const SizedBox(height: 12),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: FilledButton(
+                        onPressed: _scanning ? null : _runDriveScan,
+                        child: Text(
+                          _scanning ? 'Procurando…' : 'Atualizar acervo',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    FutureBuilder<List<Map<String, dynamic>>>(
+                      future: _editorasFuture,
+                      builder: (context, snapshot) {
+                        if (snapshot.connectionState != ConnectionState.done) {
+                          return const SizedBox.shrink();
+                        }
+                        if (snapshot.hasError) {
+                          return Text(
+                            'Não deu para carregar as editoras.',
+                            style: TextStyle(color: theme.colorScheme.error),
+                          );
+                        }
+                        final editoras = snapshot.data ?? const [];
+                        if (editoras.isEmpty) {
+                          return const Text('Nenhuma editora escaneada ainda.');
+                        }
+                        return Column(
+                          children: editoras.map((ed) {
+                            final tipo = (ed['tipo'] as String?) ?? 'hq';
+                            return ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: Text((ed['nome'] as String?) ?? 'Editora'),
+                              trailing: SegmentedButton<String>(
+                                segments: const [
+                                  ButtonSegment(value: 'hq', label: Text('HQ')),
+                                  ButtonSegment(
+                                    value: 'manga',
+                                    label: Text('Mangá'),
+                                  ),
+                                ],
+                                selected: {tipo},
+                                onSelectionChanged: (sel) => _setEditoraTipo(
+                                  ed['id'] as String,
+                                  sel.first,
+                                ),
                               ),
-                            ],
-                            selected: {tipo},
-                            onSelectionChanged: (sel) =>
-                                _setEditoraTipo(ed['id'] as String, sel.first),
-                          ),
+                            );
+                          }).toList(),
                         );
-                      }).toList(),
-                    );
-                  },
-                ),
-              ],
+                      },
+                    ),
+                  ]),
+                ],
+              ),
             ),
           ),
         ),
@@ -1117,72 +1126,5 @@ class _AdminPageState extends State<AdminPage> {
     subtitle: Text(detail),
     trailing: const Icon(Icons.chevron_right_rounded),
     onTap: onTap,
-  );
-
-  static String _memberStatus(PerfilUsuario p) {
-    final n = p.aparelhos.length;
-    final aparelhos = p.hasUnlimitedDevices
-        ? (n == 1 ? '1 aparelho' : '$n aparelhos')
-        : '$n de ${p.limiteAparelhos} '
-              '${p.limiteAparelhos == 1 ? 'aparelho' : 'aparelhos'}';
-    return [
-      if (!p.ativo) 'Sem acesso',
-      if (p.isAdmin) 'Administrador',
-      aparelhos,
-    ].join(', ');
-  }
-
-  Widget _members(ThemeData theme) => FutureBuilder<List<PerfilUsuario>>(
-    future: _perfisFuture,
-    builder: (context, snapshot) {
-      if (snapshot.connectionState != ConnectionState.done) {
-        return const Padding(
-          padding: EdgeInsets.all(24),
-          child: Center(child: CircularProgressIndicator()),
-        );
-      }
-      if (snapshot.hasError) {
-        return Text('Erro ao carregar perfis: ${snapshot.error}');
-      }
-      final perfis = snapshot.data ?? const [];
-      return Column(
-        children: perfis.map((p) {
-          return ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(
-              p.nome,
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
-            subtitle: Text(_memberStatus(p)),
-            trailing: Wrap(
-              spacing: 4,
-              children: [
-                IconButton(
-                  tooltip: 'Editar limite de aparelhos',
-                  icon: const Icon(Icons.edit_outlined),
-                  onPressed: () => _showEditDeviceLimitDialog(p),
-                ),
-                IconButton(
-                  tooltip: 'Resetar aparelhos',
-                  icon: const Icon(Icons.phonelink_erase_rounded),
-                  onPressed: p.aparelhos.isEmpty
-                      ? null
-                      : () => _resetDevices(p),
-                ),
-                IconButton(
-                  tooltip: p.ativo ? 'Desativar' : 'Ativar',
-                  icon: Icon(
-                    p.ativo
-                        ? Icons.block_rounded
-                        : Icons.check_circle_outline_rounded,
-                  ),
-                  onPressed: () => _toggleAtivo(p),
-                ),
-              ],
-            ),
-          );
-        }).toList(),
-      );
-    },
   );
 }

@@ -84,8 +84,10 @@ class _NotificationsPageState extends State<NotificationsPage> {
   }
 
   void _open(Notice n) {
-    if (n.kind == NoticeKind.signup) {
+    if (n.kind == NoticeKind.signup || n.kind == NoticeKind.request) {
       _openAdmin();
+    } else if (n.kind == NoticeKind.answer) {
+      widget.onSearch?.call();
     } else if (n.postId case final id?) {
       Navigator.of(context)
           .push(MaterialPageRoute<void>(builder: (_) => PostPage.byId(id)));

@@ -20,6 +20,7 @@ import '../../reader/presentation/chapter_comments_sheet.dart';
 import '../../reader/presentation/edge_pull_layer.dart'
     show editionLabel, editionTitle;
 import '../../reader/presentation/reader_page.dart';
+import '../../requests/presentation/request_edition.dart';
 import 'saga_review_sheet.dart';
 import 'tag_sagas_page.dart';
 
@@ -783,49 +784,55 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
           const SizedBox(width: 8),
         ],
       ),
-      body: wide
-          ? Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1200),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      flex: 5,
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.fromLTRB(40, 8, 28, 40),
+      body: SafeArea(
+        top: false,
+        child: wide
+            ? Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1200),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        flex: 5,
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.fromLTRB(40, 8, 28, 40),
+                          child: _header(alvo, cta, progress),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 7,
+                        child: CustomScrollView(
+                          slivers: _content(
+                            alvo,
+                            const EdgeInsets.only(left: 28, right: 40),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            : RefreshIndicator(
+                onRefresh: _refresh,
+                child: CustomScrollView(
+                  controller: _scroll,
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  slivers: [
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+                      sliver: SliverToBoxAdapter(
                         child: _header(alvo, cta, progress),
                       ),
                     ),
-                    Expanded(
-                      flex: 7,
-                      child: CustomScrollView(
-                        slivers: _content(
-                          alvo,
-                          const EdgeInsets.only(left: 28, right: 40),
-                        ),
-                      ),
+                    ..._content(
+                      alvo,
+                      const EdgeInsets.symmetric(horizontal: 20),
                     ),
                   ],
                 ),
               ),
-            )
-          : RefreshIndicator(
-              onRefresh: _refresh,
-              child: CustomScrollView(
-                controller: _scroll,
-                physics: const AlwaysScrollableScrollPhysics(),
-                slivers: [
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
-                    sliver: SliverToBoxAdapter(
-                      child: _header(alvo, cta, progress),
-                    ),
-                  ),
-                  ..._content(alvo, const EdgeInsets.symmetric(horizontal: 20)),
-                ],
-              ),
-            ),
+      ),
       floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
       floatingActionButton: alvo == null || _tab != _Tab.edicoes
           ? null
@@ -1066,6 +1073,7 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
     if (caps.length == 1) {
       return [
         if (!kIsWeb) box(_singleDownload(caps.first)),
+        box(_missing),
         box(
           Padding(
             padding: const EdgeInsets.only(top: 20),
@@ -1100,6 +1108,7 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
       else ...[
         box(_listControls(caps)),
         _editions(caps, alvo, margin),
+        box(_missing),
       ],
       end,
     ];
@@ -1212,6 +1221,12 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
       ),
     );
   }
+
+  Widget get _missing => RequestEditionPrompt(
+    'Falta alguma edição desta saga?',
+    titulo: _titulo,
+    padding: const EdgeInsets.only(top: 28),
+  );
 
   Widget _editions(List<Json> caps, Json? alvo, EdgeInsets margin) {
     var lista = _soNaoLidas ? caps.where((c) => !_lida(c)).toList() : caps;

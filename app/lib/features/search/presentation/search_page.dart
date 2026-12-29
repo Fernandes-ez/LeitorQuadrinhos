@@ -12,6 +12,7 @@ import '../../catalog/presentation/sagas_page.dart';
 import '../../library/data/library_service.dart' show Json;
 import '../../reader/presentation/edge_pull_layer.dart' show editionTitle;
 import '../../reader/presentation/reader_page.dart';
+import '../../requests/presentation/request_edition.dart';
 import '../data/catalog_index.dart';
 
 /// Busca única em HQs e mangás: sagas, personagens, editoras e edições.
@@ -169,7 +170,6 @@ class _SearchPageState extends State<SearchPage> {
     final margin = pageMargin(context);
     return Scaffold(
       body: SafeArea(
-        bottom: false,
         child: Align(
           alignment: Alignment.topCenter,
           child: ConstrainedBox(
@@ -473,6 +473,11 @@ class _SearchPageState extends State<SearchPage> {
               _onChanged();
             },
           ),
+          RequestEditionPrompt(
+            'Quer ver “$_query” no acervo?',
+            titulo: _query,
+            padding: EdgeInsets.fromLTRB(margin, 0, margin, 28),
+          ),
           if (index.assuntos.isNotEmpty) ...[
             _title('Ou procure por assunto'),
             Padding(
@@ -748,20 +753,23 @@ class _AllSagasPage extends StatelessWidget {
     final margin = pageMargin(context);
     return Scaffold(
       appBar: AppBar(title: const Text('Todas as sagas')),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1200),
-          child: LayoutBuilder(
-            builder: (context, box) => GridView.builder(
-              padding: EdgeInsets.fromLTRB(margin, 8, margin, 24),
-              gridDelegate: sagaGridDelegate(
-                context,
-                box.maxWidth - margin * 2,
-              ),
-              itemCount: sagas.length,
-              itemBuilder: (context, i) => SagaCard(
-                saga: sagas[i],
-                subtitle: CatalogIndex.editoraOf(sagas[i]),
+      body: SafeArea(
+        top: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1200),
+            child: LayoutBuilder(
+              builder: (context, box) => GridView.builder(
+                padding: EdgeInsets.fromLTRB(margin, 8, margin, 24),
+                gridDelegate: sagaGridDelegate(
+                  context,
+                  box.maxWidth - margin * 2,
+                ),
+                itemCount: sagas.length,
+                itemBuilder: (context, i) => SagaCard(
+                  saga: sagas[i],
+                  subtitle: CatalogIndex.editoraOf(sagas[i]),
+                ),
               ),
             ),
           ),

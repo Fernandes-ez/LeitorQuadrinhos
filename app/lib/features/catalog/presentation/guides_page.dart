@@ -16,12 +16,15 @@ class GuidesPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Guias e listas')),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720),
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-            children: [GuideTiles(listas: listas)],
+      body: SafeArea(
+        top: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+              children: [GuideTiles(listas: listas)],
+            ),
           ),
         ),
       ),
@@ -157,40 +160,43 @@ class _ListaPage extends StatelessWidget {
     final margin = pageMargin(context);
     return Scaffold(
       appBar: AppBar(title: Text((lista['titulo'] as String?) ?? 'Lista')),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1200),
-          child: LayoutBuilder(
-            builder: (context, box) => CustomScrollView(
-              slivers: [
-                if (descricao.isNotEmpty)
-                  SliverPadding(
-                    padding: EdgeInsets.fromLTRB(margin, 4, margin, 16),
-                    sliver: SliverToBoxAdapter(
-                      child: Text(
-                        descricao,
-                        style: const TextStyle(
-                          fontSize: 15,
-                          color: AppTheme.textMuted,
+      body: SafeArea(
+        top: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1200),
+            child: LayoutBuilder(
+              builder: (context, box) => CustomScrollView(
+                slivers: [
+                  if (descricao.isNotEmpty)
+                    SliverPadding(
+                      padding: EdgeInsets.fromLTRB(margin, 4, margin, 16),
+                      sliver: SliverToBoxAdapter(
+                        child: Text(
+                          descricao,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            color: AppTheme.textMuted,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                SliverPadding(
-                  padding: EdgeInsets.fromLTRB(margin, 0, margin, 24),
-                  sliver: SliverGrid.builder(
-                    gridDelegate: sagaGridDelegate(
-                      context,
-                      box.maxWidth - margin * 2,
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(margin, 0, margin, 24),
+                    sliver: SliverGrid.builder(
+                      gridDelegate: sagaGridDelegate(
+                        context,
+                        box.maxWidth - margin * 2,
+                      ),
+                      itemCount: sagas.length,
+                      itemBuilder: (context, i) => SagaCard(
+                        saga: sagas[i],
+                        subtitle: (sagas[i]['autor'] as String?) ?? '',
+                      ),
                     ),
-                    itemCount: sagas.length,
-                    itemBuilder: (context, i) => SagaCard(
-                      saga: sagas[i],
-                      subtitle: (sagas[i]['autor'] as String?) ?? '',
-                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

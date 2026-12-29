@@ -43,35 +43,38 @@ class _UserPostsPageState extends State<UserPostsPage> {
     final posts = _posts;
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 680),
-          child: posts == null
-              ? _failed
-                    ? MessageState.error(
-                        onRetry: () {
-                          setState(() => _failed = false);
-                          _load();
-                        },
-                      )
-                    : const Center(child: CircularProgressIndicator())
-              : posts.isEmpty
-              ? const MessageState(
-                  title: 'Nenhum post',
-                  message: 'O que for publicado no Feed aparece aqui.',
-                )
-              : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
-                  itemCount: posts.length,
-                  itemBuilder: (_, i) => PostCard(
-                    key: ValueKey(posts[i].id),
-                    post: posts[i],
-                    divider: i > 0,
-                    onDeleted: () {
-                      if (mounted) setState(() => posts.removeAt(i));
-                    },
+      body: SafeArea(
+        top: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: posts == null
+                ? _failed
+                      ? MessageState.error(
+                          onRetry: () {
+                            setState(() => _failed = false);
+                            _load();
+                          },
+                        )
+                      : const Center(child: CircularProgressIndicator())
+                : posts.isEmpty
+                ? const MessageState(
+                    title: 'Nenhum post',
+                    message: 'O que for publicado no Feed aparece aqui.',
+                  )
+                : ListView.builder(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+                    itemCount: posts.length,
+                    itemBuilder: (_, i) => PostCard(
+                      key: ValueKey(posts[i].id),
+                      post: posts[i],
+                      divider: i > 0,
+                      onDeleted: () {
+                        if (mounted) setState(() => posts.removeAt(i));
+                      },
+                    ),
                   ),
-                ),
+          ),
         ),
       ),
     );

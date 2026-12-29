@@ -28,70 +28,74 @@ class _SagaPickerPageState extends State<_SagaPickerPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 640),
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
-                child: TextField(
-                  autofocus: true,
-                  textInputAction: TextInputAction.search,
-                  onChanged: (v) => setState(() => _query = v),
-                  decoration: const InputDecoration(
-                    hintText: 'Buscar saga ou autor',
-                    prefixIcon: Icon(Icons.search_rounded),
+      body: SafeArea(
+        top: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640),
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+                  child: TextField(
+                    autofocus: true,
+                    textInputAction: TextInputAction.search,
+                    onChanged: (v) => setState(() => _query = v),
+                    decoration: const InputDecoration(
+                      hintText: 'Buscar saga ou autor',
+                      prefixIcon: Icon(Icons.search_rounded),
+                    ),
                   ),
                 ),
-              ),
-              Expanded(
-                child: FutureBuilder(
-                  future: _index,
-                  builder: (context, snap) {
-                    if (snap.connectionState != ConnectionState.done) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
-                    if (snap.hasError) {
-                      return MessageState.error(
-                        onRetry: () => setState(() {
-                          _index = CatalogIndex.load();
-                        }),
-                      );
-                    }
-                    final index = snap.data!;
-                    final sagas = _query.trim().isEmpty
-                        ? index.sagas
-                        : index.search(_query).sagas;
-                    if (sagas.isEmpty) {
-                      return MessageState(
-                        title: 'Nada encontrado',
-                        message: 'Nenhuma saga combina com "${_query.trim()}".',
-                      );
-                    }
-                    return ListView.builder(
-                      itemCount: sagas.length,
-                      itemBuilder: (context, i) {
-                        final s = sagas[i];
-                        return ListTile(
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 20,
-                            vertical: 4,
-                          ),
-                          leading: SagaCover(saga: s, width: 40, radius: 6),
-                          title: Text((s['titulo'] as String?) ?? 'Saga'),
-                          subtitle: Text(
-                            CatalogIndex.editoraOf(s),
-                            style: const TextStyle(color: AppTheme.textMuted),
-                          ),
-                          onTap: () => Navigator.pop(context, s),
+                Expanded(
+                  child: FutureBuilder(
+                    future: _index,
+                    builder: (context, snap) {
+                      if (snap.connectionState != ConnectionState.done) {
+                        return const Center(child: CircularProgressIndicator());
+                      }
+                      if (snap.hasError) {
+                        return MessageState.error(
+                          onRetry: () => setState(() {
+                            _index = CatalogIndex.load();
+                          }),
                         );
-                      },
-                    );
-                  },
+                      }
+                      final index = snap.data!;
+                      final sagas = _query.trim().isEmpty
+                          ? index.sagas
+                          : index.search(_query).sagas;
+                      if (sagas.isEmpty) {
+                        return MessageState(
+                          title: 'Nada encontrado',
+                          message:
+                              'Nenhuma saga combina com "${_query.trim()}".',
+                        );
+                      }
+                      return ListView.builder(
+                        itemCount: sagas.length,
+                        itemBuilder: (context, i) {
+                          final s = sagas[i];
+                          return ListTile(
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 20,
+                              vertical: 4,
+                            ),
+                            leading: SagaCover(saga: s, width: 40, radius: 6),
+                            title: Text((s['titulo'] as String?) ?? 'Saga'),
+                            subtitle: Text(
+                              CatalogIndex.editoraOf(s),
+                              style: const TextStyle(color: AppTheme.textMuted),
+                            ),
+                            onTap: () => Navigator.pop(context, s),
+                          );
+                        },
+                      );
+                    },
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

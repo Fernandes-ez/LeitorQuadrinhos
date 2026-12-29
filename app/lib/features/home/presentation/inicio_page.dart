@@ -8,6 +8,7 @@ import '../../catalog/presentation/guides_page.dart';
 import '../../library/data/library_service.dart';
 import '../../reader/presentation/edge_pull_layer.dart' show editionLabel;
 import '../../reader/presentation/reader_page.dart';
+import '../../requests/presentation/request_edition.dart';
 
 /// Primeira tela: o que ler agora, novidades e sugestões.
 class InicioPage extends StatefulWidget {
@@ -349,6 +350,15 @@ class InicioPageState extends State<InicioPage> {
       ],
       const SectionHeader('Explorar o acervo'),
       _Explore(capas: _capas, onSearch: widget.onSearch),
+      RequestEditionPrompt(
+        'Sentiu falta de alguma edição?',
+        padding: EdgeInsets.fromLTRB(
+          pageMargin(context),
+          32,
+          pageMargin(context),
+          0,
+        ),
+      ),
     ];
   }
 }

@@ -118,50 +118,53 @@ class _PostPageState extends State<PostPage> {
               : 'Post de ${post.autor}',
         ),
       ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 680),
-          child: _missing
-              ? const MessageState(
-                  title: 'Este post não existe mais',
-                  message: 'Quem escreveu pode ter apagado.',
-                )
-              : post == null
-              ? _failed
-                    ? MessageState.error(onRetry: _load)
-                    : const Center(child: CircularProgressIndicator())
-              : Column(
-                  children: [
-                    Expanded(
-                      child: ListView(
-                        padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-                        children: [
-                          PostCard(
-                            post: post,
-                            divider: false,
-                            revealed: widget.revealed,
-                            onOpenComments: _foco.requestFocus,
-                            onDeleted: () => Navigator.pop(context, true),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            'Comentários',
-                            style: Theme.of(context).textTheme.titleLarge,
-                          ),
-                          const SizedBox(height: 14),
-                          ..._commentList(),
-                        ],
+      body: SafeArea(
+        top: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: _missing
+                ? const MessageState(
+                    title: 'Este post não existe mais',
+                    message: 'Quem escreveu pode ter apagado.',
+                  )
+                : post == null
+                ? _failed
+                      ? MessageState.error(onRetry: _load)
+                      : const Center(child: CircularProgressIndicator())
+                : Column(
+                    children: [
+                      Expanded(
+                        child: ListView(
+                          padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+                          children: [
+                            PostCard(
+                              post: post,
+                              divider: false,
+                              revealed: widget.revealed,
+                              onOpenComments: _foco.requestFocus,
+                              onDeleted: () => Navigator.pop(context, true),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              'Comentários',
+                              style: Theme.of(context).textTheme.titleLarge,
+                            ),
+                            const SizedBox(height: 14),
+                            ..._commentList(),
+                          ],
+                        ),
                       ),
-                    ),
-                    MessageField(
-                      controller: _texto,
-                      focusNode: _foco,
-                      hint: 'Escreva um comentário',
-                      sending: _sending,
-                      onSend: _send,
-                    ),
-                  ],
-                ),
+                      MessageField(
+                        controller: _texto,
+                        focusNode: _foco,
+                        hint: 'Escreva um comentário',
+                        sending: _sending,
+                        onSend: _send,
+                      ),
+                    ],
+                  ),
+          ),
         ),
       ),
     );

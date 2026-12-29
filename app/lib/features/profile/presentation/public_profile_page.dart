@@ -106,31 +106,34 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
     final profile = _profile;
     return Scaffold(
       appBar: AppBar(),
-      body: profile == null
-          ? Center(
-              child: _failed
-                  ? MessageState.error(
-                      onRetry: () {
-                        setState(() => _failed = false);
-                        _load();
-                      },
-                    )
-                  : const CircularProgressIndicator(),
-            )
-          : RefreshIndicator(
-              onRefresh: _load,
-              child: Align(
-                alignment: Alignment.topCenter,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 720),
-                  child: ListView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
-                    children: _content(profile),
+      body: SafeArea(
+        top: false,
+        child: profile == null
+            ? Center(
+                child: _failed
+                    ? MessageState.error(
+                        onRetry: () {
+                          setState(() => _failed = false);
+                          _load();
+                        },
+                      )
+                    : const CircularProgressIndicator(),
+              )
+            : RefreshIndicator(
+                onRefresh: _load,
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 720),
+                    child: ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
+                      children: _content(profile),
+                    ),
                   ),
                 ),
               ),
-            ),
+      ),
     );
   }
 
