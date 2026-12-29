@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/config/app_config.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../shared/widgets/android_download.dart';
 import '../../../shared/widgets/club_emblem.dart';
 
 /// Entrada do clube: marca e campos no meio, cadastro no rodapé da tela.
@@ -131,7 +132,7 @@ class _LoginPageState extends State<LoginPage> {
                                 children: [
                                   _buildForm(theme),
                                   const SizedBox(height: 32),
-                                  _trocar(),
+                                  _rodape(),
                                 ],
                               ),
                             ),
@@ -166,11 +167,21 @@ class _LoginPageState extends State<LoginPage> {
                 _buildForm(theme),
               ],
             ),
-            Padding(padding: const EdgeInsets.only(top: 24), child: _trocar()),
+            Padding(padding: const EdgeInsets.only(top: 24), child: _rodape()),
           ],
         ),
       ),
     ),
+  );
+
+  Widget _rodape() => Column(
+    children: [
+      _trocar(),
+      if (!_cadastro && AndroidDownloadButton.available) ...[
+        const SizedBox(height: 8),
+        const AndroidDownloadButton(),
+      ],
+    ],
   );
 
   Widget _trocar() => SizedBox(

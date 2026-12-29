@@ -3,6 +3,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../shared/text_utils.dart';
+import '../../../shared/widgets/android_download.dart';
 import '../../../shared/widgets/catalog_widgets.dart';
 import '../../../shared/widgets/sheets.dart';
 import '../../admin/presentation/admin_page.dart';
@@ -258,6 +259,10 @@ class _ProfilePageState extends State<ProfilePage> {
                         ],
                         const SizedBox(height: 16),
                         ..._lastPost(),
+                        if (AndroidDownloadButton.available) ...[
+                          const SizedBox(height: 16),
+                          const Center(child: AndroidDownloadButton()),
+                        ],
                       ],
                     ),
                   ),
