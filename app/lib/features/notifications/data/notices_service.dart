@@ -6,7 +6,7 @@ import '../../library/data/library_service.dart' show Json;
 
 export '../../library/data/library_service.dart' show Json;
 
-enum NoticeKind { reply, comment, like, follower, release, weekly }
+enum NoticeKind { reply, comment, like, follower, release, weekly, signup }
 
 /// Um aviso pronto para a tela: "[destaque] [texto]".
 class Notice {
@@ -166,6 +166,7 @@ class NoticesService {
       _onReviews(inicio),
       _releases(inicio),
       _weekly(inicio),
+      _signups(inicio),
     ];
     final listas = await Future.wait([
       for (final p in partes)
@@ -399,6 +400,30 @@ class NoticesService {
         criadoEm: row['criado_em'] as String,
         saga: saga,
       ),
+    ];
+  }
+
+  /// Pedidos de cadastro à espera. O banco só mostra os dos outros a quem é
+  /// administrador.
+  Future<List<Notice>> _signups(String desde) async {
+    final rows = await _client
+        .from('solicitacoes_cadastro')
+        .select('id, nome, mensagem, criado_em')
+        .eq('status', 'pendente')
+        .neq('id', _uid)
+        .gt('criado_em', desde)
+        .order('criado_em', ascending: false)
+        .limit(50);
+    return [
+      for (final r in rows)
+        Notice(
+          kind: NoticeKind.signup,
+          destaque: r['nome'] as String,
+          texto: 'pediu para entrar no clube',
+          citacao: (r['mensagem'] as String?) ?? '',
+          criadoEm: r['criado_em'] as String,
+          pessoa: {'id': r['id'], 'nome': r['nome']},
+        ),
     ];
   }
 

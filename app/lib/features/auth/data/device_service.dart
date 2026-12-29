@@ -94,9 +94,12 @@ class DeviceOffline extends DeviceCheckResult {
 }
 
 class DeviceBlocked extends DeviceCheckResult {
-  const DeviceBlocked(this.title, this.message);
+  const DeviceBlocked(this.title, this.message, {this.aguardando = false});
   final String title;
   final String message;
+
+  /// O pedido de cadastro ainda espera a resposta do administrador.
+  final bool aguardando;
 }
 
 /// Identifica o aparelho atual e valida o limite de aparelhos em `public.perfis`.
@@ -175,6 +178,25 @@ class DeviceService {
       (e is! AuthException || e is AuthRetryableFetchException) &&
       e is! Error;
 
+  /// O que dizer a quem tem conta, mas ainda não é membro.
+  @visibleForTesting
+  static DeviceBlocked semPerfil(String? status) => switch (status) {
+    'pendente' => const DeviceBlocked(
+      'Solicitação enviada',
+      'O administrador do clube precisa aceitar seu cadastro. '
+          'Volte aqui mais tarde para ver a resposta.',
+      aguardando: true,
+    ),
+    'recusada' => const DeviceBlocked(
+      'Cadastro não aceito',
+      'O administrador do clube não aceitou sua solicitação.',
+    ),
+    _ => const DeviceBlocked(
+      'Perfil não encontrado',
+      'Sua conta ainda não foi liberada pelo administrador.',
+    ),
+  };
+
   Future<DeviceCheckResult> validateAndRegisterCurrentDevice() async {
     final user = _client.auth.currentUser;
     if (user == null) {
@@ -192,10 +214,12 @@ class DeviceService {
         .retry(count: 1);
 
     if (row == null) {
-      return const DeviceBlocked(
-        'Perfil não encontrado',
-        'Sua conta ainda não foi liberada pelo administrador.',
-      );
+      final pedido = await _client
+          .from('solicitacoes_cadastro')
+          .select('status')
+          .eq('id', user.id)
+          .maybeSingle();
+      return semPerfil(pedido?['status'] as String?);
     }
 
     final perfil = PerfilUsuario.fromMap(row);

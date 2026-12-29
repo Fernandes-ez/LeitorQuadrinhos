@@ -5,6 +5,7 @@ import '../../../shared/text_utils.dart';
 import '../../../shared/widgets/catalog_widgets.dart';
 import '../../../shared/widgets/sheets.dart';
 import '../../../shared/widgets/user_avatar.dart';
+import '../../admin/presentation/admin_page.dart';
 import '../../feed/presentation/post_page.dart';
 import '../../home/presentation/inicio_page.dart' show secondaryButtonStyle;
 import '../../profile/presentation/public_profile_page.dart';
@@ -76,8 +77,16 @@ class _NotificationsPageState extends State<NotificationsPage> {
     }
   }
 
+  Future<void> _openAdmin() async {
+    await Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => const AdminPage()));
+    if (mounted) await _load();
+  }
+
   void _open(Notice n) {
-    if (n.postId case final id?) {
+    if (n.kind == NoticeKind.signup) {
+      _openAdmin();
+    } else if (n.postId case final id?) {
       Navigator.of(context)
           .push(MaterialPageRoute<void>(builder: (_) => PostPage.byId(id)));
     } else if (n.saga case final saga?) {

@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../shared/widgets/confirm_dialog.dart';
 
 import '../../auth/data/device_service.dart';
+import 'signup_requests_section.dart';
 
 /// Painel exclusivo do administrador: escaneador do Drive, criação de membros e aparelhos.
 class AdminPage extends StatefulWidget {
@@ -977,6 +978,10 @@ class _AdminPageState extends State<AdminPage> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
               children: [
+          SignupRequestsSection(
+            onAccepted: () => setState(() => _perfisFuture = _loadPerfis()),
+          ),
+          const SizedBox(height: 20),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),

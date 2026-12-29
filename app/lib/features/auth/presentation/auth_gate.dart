@@ -96,10 +96,11 @@ class _DeviceValidationViewState extends State<_DeviceValidationView> {
             );
           case DeviceOffline():
             return DownloadsPage(onReconnect: _retry);
-          case DeviceBlocked(:final title, :final message):
+          case DeviceBlocked(:final title, :final message, :final aguardando):
             return _BlockedScreen(
               title: title,
               message: message,
+              aguardando: aguardando,
               onRetry: _retry,
             );
         }
@@ -113,11 +114,13 @@ class _BlockedScreen extends StatelessWidget {
     required this.title,
     required this.message,
     required this.onRetry,
+    this.aguardando = false,
   });
 
   final String title;
   final String message;
   final VoidCallback onRetry;
+  final bool aguardando;
 
   @override
   Widget build(BuildContext context) {
@@ -133,9 +136,13 @@ class _BlockedScreen extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
-                  Icons.devices_other_rounded,
+                  aguardando
+                      ? Icons.hourglass_top_rounded
+                      : Icons.devices_other_rounded,
                   size: 56,
-                  color: theme.colorScheme.error,
+                  color: aguardando
+                      ? theme.colorScheme.primary
+                      : theme.colorScheme.error,
                 ),
                 const SizedBox(height: 16),
                 Text(
@@ -161,7 +168,9 @@ class _BlockedScreen extends StatelessWidget {
                   children: [
                     OutlinedButton(
                       onPressed: onRetry,
-                      child: const Text('Tentar novamente'),
+                      child: Text(
+                        aguardando ? 'Ver se já foi aceita' : 'Tentar novamente',
+                      ),
                     ),
                     FilledButton(
                       onPressed: () =>

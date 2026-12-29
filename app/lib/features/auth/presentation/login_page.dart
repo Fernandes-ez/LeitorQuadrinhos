@@ -17,6 +17,11 @@ class _LoginPageState extends State<LoginPage> {
   final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
+  final _nomeController = TextEditingController();
+  final _mensagemController = TextEditingController();
+
+  /// Mostra o pedido de cadastro no lugar do login.
+  bool _cadastro = false;
   bool _loading = false;
   bool _obscurePassword = true;
   String? _errorMessage;
@@ -25,10 +30,12 @@ class _LoginPageState extends State<LoginPage> {
   void dispose() {
     _emailController.dispose();
     _passwordController.dispose();
+    _nomeController.dispose();
+    _mensagemController.dispose();
     super.dispose();
   }
 
-  Future<void> _signIn() async {
+  Future<void> _submit() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
     if (!AppConfig.hasSupabaseConfig) {
@@ -44,20 +51,56 @@ class _LoginPageState extends State<LoginPage> {
       _errorMessage = null;
     });
 
+    final client = Supabase.instance.client;
+    final cadastro = _cadastro;
     try {
-      await Supabase.instance.client.auth.signInWithPassword(
+      if (cadastro) {
+        await client.functions.invoke(
+          'signup-request',
+          body: {
+            'nome': _nomeController.text.trim(),
+            'email': _emailController.text.trim(),
+            'password': _passwordController.text,
+            'mensagem': _mensagemController.text.trim(),
+          },
+        );
+        // O pedido já existe: se a entrada falhar, resta o login normal.
+        if (mounted) setState(() => _cadastro = false);
+      }
+      await client.auth.signInWithPassword(
         email: _emailController.text.trim(),
         password: _passwordController.text,
       );
+    } on FunctionException catch (e) {
+      final details = e.details;
+      _showError(
+        details is Map && details['error'] is String
+            ? details['error'] as String
+            : 'Não foi possível enviar a solicitação. Tente de novo.',
+      );
     } on AuthException catch (e) {
-      setState(() => _errorMessage = e.message);
+      _showError(e.message);
     } catch (_) {
-      setState(
-        () => _errorMessage = 'Não foi possível entrar. Tente novamente.',
+      _showError(
+        cadastro && _cadastro
+            ? 'Não foi possível enviar a solicitação. Tente de novo.'
+            : 'Não foi possível entrar. Tente novamente.',
       );
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  void _showError(String message) {
+    if (mounted) setState(() => _errorMessage = message);
+  }
+
+  void _toggleCadastro() {
+    _formKey.currentState?.reset();
+    setState(() {
+      _cadastro = !_cadastro;
+      _errorMessage = null;
+    });
   }
 
   @override
@@ -195,16 +238,25 @@ class _LoginPageState extends State<LoginPage> {
           const SizedBox(height: 22),
           const Divider(height: 1, color: AppTheme.borderHairline),
           const SizedBox(height: 24),
-          const Text(
-            'E-MAIL',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 1.1,
-              color: AppTheme.textMuted,
+          if (_cadastro) ...[
+            const _FieldLabel('NOME'),
+            TextFormField(
+              controller: _nomeController,
+              textCapitalization: TextCapitalization.words,
+              textInputAction: TextInputAction.next,
+              autofillHints: const [AutofillHints.name],
+              maxLength: 60,
+              decoration: fieldDecoration.copyWith(
+                hintText: 'Como o clube vai ver você',
+                counterText: '',
+              ),
+              validator: (value) => (value?.trim().length ?? 0) < 2
+                  ? 'Informe seu nome.'
+                  : null,
             ),
-          ),
-          const SizedBox(height: 8),
+            const SizedBox(height: 18),
+          ],
+          const _FieldLabel('E-MAIL'),
           TextFormField(
             controller: _emailController,
             keyboardType: TextInputType.emailAddress,
@@ -221,24 +273,18 @@ class _LoginPageState extends State<LoginPage> {
             },
           ),
           const SizedBox(height: 18),
-          const Text(
-            'SENHA',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 1.1,
-              color: AppTheme.textMuted,
-            ),
-          ),
-          const SizedBox(height: 8),
+          const _FieldLabel('SENHA'),
           TextFormField(
             controller: _passwordController,
             obscureText: _obscurePassword,
-            textInputAction: TextInputAction.done,
-            onFieldSubmitted: (_) => _signIn(),
-            autofillHints: const [AutofillHints.password],
+            textInputAction:
+                _cadastro ? TextInputAction.next : TextInputAction.done,
+            onFieldSubmitted: _cadastro ? null : (_) => _submit(),
+            autofillHints: [
+              _cadastro ? AutofillHints.newPassword : AutofillHints.password,
+            ],
             decoration: fieldDecoration.copyWith(
-              hintText: '••••••••',
+              hintText: _cadastro ? 'Pelo menos 6 caracteres' : '••••••••',
               suffixIcon: IconButton(
                 icon: Icon(
                   _obscurePassword
@@ -255,9 +301,26 @@ class _LoginPageState extends State<LoginPage> {
               if (value == null || value.isEmpty) {
                 return 'Informe sua senha.';
               }
+              if (_cadastro && (value.length < 6 || value.length > 72)) {
+                return 'Use de 6 a 72 caracteres.';
+              }
               return null;
             },
           ),
+          if (_cadastro) ...[
+            const SizedBox(height: 18),
+            const _FieldLabel('MENSAGEM (OPCIONAL)'),
+            TextFormField(
+              controller: _mensagemController,
+              textCapitalization: TextCapitalization.sentences,
+              maxLength: 280,
+              minLines: 2,
+              maxLines: 4,
+              decoration: fieldDecoration.copyWith(
+                hintText: 'Diga ao administrador quem indicou você',
+              ),
+            ),
+          ],
           if (_errorMessage != null) ...[
             const SizedBox(height: 14),
             Text(
@@ -269,7 +332,7 @@ class _LoginPageState extends State<LoginPage> {
           SizedBox(
             height: 48,
             child: FilledButton(
-              onPressed: _loading ? null : _signIn,
+              onPressed: _loading ? null : _submit,
               style: FilledButton.styleFrom(
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(8),
@@ -284,9 +347,9 @@ class _LoginPageState extends State<LoginPage> {
                         color: Colors.white,
                       ),
                     )
-                  : const Text(
-                      'Entrar',
-                      style: TextStyle(
+                  : Text(
+                      _cadastro ? 'Enviar solicitação' : 'Entrar',
+                      style: const TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
                         letterSpacing: 0.4,
@@ -294,10 +357,21 @@ class _LoginPageState extends State<LoginPage> {
                     ),
             ),
           ),
-          const SizedBox(height: 20),
-          const Text(
-            'Acesso exclusivo para membros cadastrados pelo administrador.',
-            style: TextStyle(
+          const SizedBox(height: 8),
+          TextButton(
+            onPressed: _loading ? null : _toggleCadastro,
+            child: Text(
+              _cadastro ? 'Já tenho conta' : 'Pedir para entrar no clube',
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            _cadastro
+                ? 'O acesso é liberado quando o administrador aceitar sua '
+                    'solicitação.'
+                : 'Acesso exclusivo para membros aceitos pelo administrador.',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
               fontSize: 12,
               color: AppTheme.textMuted,
               height: 1.4,
@@ -307,6 +381,25 @@ class _LoginPageState extends State<LoginPage> {
       ),
     );
   }
+}
+
+class _FieldLabel extends StatelessWidget {
+  const _FieldLabel(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Text(
+          text,
+          style: const TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 1.1,
+            color: AppTheme.textMuted,
+          ),
+        ),
+      );
 }
 
 class _EditorialPosterPanel extends StatelessWidget {
