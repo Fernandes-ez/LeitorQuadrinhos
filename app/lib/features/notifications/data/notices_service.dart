@@ -444,7 +444,7 @@ class NoticesService {
     final rows = await _client
         .from('pedidos_acervo')
         .select(
-          'usuario_id, titulo, criado_em, '
+          'usuario_id, tipo, titulo, criado_em, '
           'perfis!pedidos_acervo_usuario_id_fkey(nome, avatar_url)',
         )
         .eq('status', 'aberto')
@@ -457,7 +457,9 @@ class NoticesService {
         Notice(
           kind: NoticeKind.request,
           destaque: _pessoa(r, 'usuario_id')['nome'] as String,
-          texto: 'pediu uma edição para o acervo',
+          texto: r['tipo'] == 'envio'
+              ? 'enviou uma edição para você aprovar'
+              : 'pediu uma edição para o acervo',
           citacao: r['titulo'] as String,
           criadoEm: r['criado_em'] as String,
           pessoa: _pessoa(r, 'usuario_id'),
@@ -470,7 +472,7 @@ class NoticesService {
     final rows = await _client
         .from('pedidos_acervo')
         .select(
-          'titulo, status, respondido_em, respondido_por, '
+          'tipo, titulo, status, respondido_em, respondido_por, '
           'perfis!pedidos_acervo_respondido_por_fkey(nome, avatar_url)',
         )
         .eq('usuario_id', _uid)
@@ -483,9 +485,14 @@ class NoticesService {
         Notice(
           kind: NoticeKind.answer,
           destaque: r['titulo'] as String,
-          texto: r['status'] == 'adicionado'
-              ? 'já está no acervo, como você pediu'
-              : 'não vai entrar no acervo por enquanto',
+          texto: switch (r['status']) {
+            'aprovado' => 'teve o envio aprovado e vai entrar no acervo',
+            'adicionado' =>
+              r['tipo'] == 'envio'
+                  ? 'já está no acervo, graças ao seu envio'
+                  : 'já está no acervo, como você pediu',
+            _ => 'não vai entrar no acervo por enquanto',
+          },
           criadoEm: r['respondido_em'] as String,
           pessoa: _pessoa(r, 'respondido_por'),
         ),

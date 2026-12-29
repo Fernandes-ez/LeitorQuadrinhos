@@ -1011,6 +1011,8 @@ class _AdminPageState extends State<AdminPage> {
                       onAccepted: () => setState(() => _membersVersion++),
                     ),
                     const SizedBox(height: 32),
+                    const EditionRequestsSection(envios: true),
+                    const SizedBox(height: 32),
                     const EditionRequestsSection(),
                   ]),
                   MembersTab(
