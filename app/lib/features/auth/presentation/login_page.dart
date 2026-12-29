@@ -5,7 +5,7 @@ import '../../../core/config/app_config.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../shared/widgets/club_emblem.dart';
 
-/// Tela de login com layout editorial de capa/colofão (sem card genérico centralizado).
+/// Entrada do clube: marca e campos no meio, cadastro no rodapé da tela.
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
 
@@ -105,104 +105,135 @@ class _LoginPageState extends State<LoginPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final accent = theme.colorScheme.primary;
 
     return Scaffold(
       backgroundColor: AppTheme.bgInk,
-      body: LayoutBuilder(
-        builder: (context, constraints) {
-          if (constraints.maxWidth >= 820) {
-            return Row(
-              children: [
-                const Expanded(flex: 6, child: _Cover(wide: true)),
-                Expanded(
-                  flex: 5,
-                  child: Center(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(48),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 400),
-                        child: _buildLoginColumn(theme, accent),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final wide = constraints.maxWidth >= 820;
+            final altura = constraints.maxHeight;
+            return SingleChildScrollView(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: altura),
+                child: wide
+                    ? Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const _Marca(size: 280, fontSize: 64),
+                          const SizedBox(width: 120),
+                          SizedBox(
+                            width: 380,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 48),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _buildForm(theme),
+                                  const SizedBox(height: 32),
+                                  _trocar(),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      )
+                    : _buildPhone(theme, altura),
+              ),
             );
-          }
-          return SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const _Cover(),
-                SafeArea(
-                  top: false,
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 480),
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 28, 20, 24),
-                        child: _buildLoginColumn(theme, accent),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          );
-        },
+          },
+        ),
       ),
     );
   }
 
-  Widget _buildLoginColumn(ThemeData theme, Color accent) {
-    const fieldDecoration = InputDecoration();
+  Widget _buildPhone(ThemeData theme, double altura) => Center(
+    child: ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: 440, minHeight: altura),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(24, 24, 24, 16 + _seloNetlify),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            // Vazio de cima: centraliza o bloco e empurra o cadastro para o pé.
+            const SizedBox.shrink(),
+            Column(
+              children: [
+                if (!_cadastro) ...[
+                  _Marca(size: altura < 620 ? 88 : 128, fontSize: 44),
+                  SizedBox(height: altura < 620 ? 24 : 40),
+                ],
+                _buildForm(theme),
+              ],
+            ),
+            Padding(padding: const EdgeInsets.only(top: 24), child: _trocar()),
+          ],
+        ),
+      ),
+    ),
+  );
 
+  Widget _trocar() => SizedBox(
+    width: double.infinity,
+    height: 48,
+    child: OutlinedButton(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: AppTheme.textPrimary,
+        side: BorderSide(color: AppTheme.textMuted.withValues(alpha: 0.45)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        textStyle: const TextStyle(
+          fontFamily: 'Barlow',
+          fontSize: 16,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      onPressed: _loading ? null : _toggleCadastro,
+      child: Text(_cadastro ? 'Já tenho conta' : 'Pedir para entrar no clube'),
+    ),
+  );
+
+  Widget _buildForm(ThemeData theme) {
     return Form(
       key: _formKey,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            _cadastro ? 'Peça para entrar' : 'Entre no clube',
-            style: theme.textTheme.headlineMedium,
-          ),
-          const SizedBox(height: 6),
-          Text(
-            _cadastro
-                ? 'O administrador lê cada pedido e libera o acesso.'
-                : 'Só para quem já foi aceito pelo administrador.',
-            style: const TextStyle(
-              fontSize: 16,
-              height: 1.4,
-              color: AppTheme.textMuted,
-            ),
-          ),
-          const SizedBox(height: 24),
           if (_cadastro) ...[
-            const _FieldLabel('Nome'),
+            Text('Peça para entrar', style: theme.textTheme.headlineMedium),
+            const SizedBox(height: 6),
+            const Text(
+              'O administrador lê cada pedido e libera o acesso.',
+              style: TextStyle(
+                fontSize: 16,
+                height: 1.4,
+                color: AppTheme.textMuted,
+              ),
+            ),
+            const SizedBox(height: 24),
+          ],
+          if (_cadastro) ...[
             TextFormField(
               controller: _nomeController,
               textCapitalization: TextCapitalization.words,
               textInputAction: TextInputAction.next,
               autofillHints: const [AutofillHints.name],
               maxLength: 60,
-              decoration: fieldDecoration.copyWith(
+              decoration: const InputDecoration(
+                labelText: 'Nome',
                 hintText: 'Como o clube vai ver você',
                 counterText: '',
               ),
               validator: (value) =>
                   (value?.trim().length ?? 0) < 2 ? 'Informe seu nome.' : null,
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 12),
           ],
-          const _FieldLabel('E-mail'),
           TextFormField(
             controller: _emailController,
             keyboardType: TextInputType.emailAddress,
             textInputAction: TextInputAction.next,
             autofillHints: const [AutofillHints.email],
-            decoration: fieldDecoration.copyWith(hintText: 'nome@exemplo.com'),
+            decoration: const InputDecoration(labelText: 'E-mail'),
             validator: (value) {
               if (value == null || !value.contains('@')) {
                 return 'Informe um e-mail válido.';
@@ -210,8 +241,7 @@ class _LoginPageState extends State<LoginPage> {
               return null;
             },
           ),
-          const SizedBox(height: 18),
-          const _FieldLabel('Senha'),
+          const SizedBox(height: 12),
           TextFormField(
             controller: _passwordController,
             obscureText: _obscurePassword,
@@ -222,8 +252,9 @@ class _LoginPageState extends State<LoginPage> {
             autofillHints: [
               _cadastro ? AutofillHints.newPassword : AutofillHints.password,
             ],
-            decoration: fieldDecoration.copyWith(
-              hintText: _cadastro ? 'Pelo menos 6 caracteres' : '••••••••',
+            decoration: InputDecoration(
+              labelText: 'Senha',
+              hintText: _cadastro ? 'Pelo menos 6 caracteres' : null,
               suffixIcon: IconButton(
                 icon: Icon(
                   _obscurePassword
@@ -247,15 +278,16 @@ class _LoginPageState extends State<LoginPage> {
             },
           ),
           if (_cadastro) ...[
-            const SizedBox(height: 18),
-            const _FieldLabel('Mensagem (opcional)'),
+            const SizedBox(height: 12),
             TextFormField(
               controller: _mensagemController,
               textCapitalization: TextCapitalization.sentences,
               maxLength: 280,
               minLines: 2,
               maxLines: 4,
-              decoration: fieldDecoration.copyWith(
+              decoration: const InputDecoration(
+                labelText: 'Mensagem (opcional)',
+                alignLabelWithHint: true,
                 hintText: 'Diga ao administrador quem indicou você',
               ),
             ),
@@ -267,9 +299,9 @@ class _LoginPageState extends State<LoginPage> {
               style: TextStyle(color: theme.colorScheme.error, fontSize: 15),
             ),
           ],
-          const SizedBox(height: 24),
+          const SizedBox(height: 16),
           SizedBox(
-            height: 48,
+            height: 50,
             child: FilledButton(
               onPressed: _loading ? null : _submit,
               child: _loading
@@ -287,84 +319,32 @@ class _LoginPageState extends State<LoginPage> {
                     ),
             ),
           ),
-          const SizedBox(height: 8),
-          TextButton(
-            onPressed: _loading ? null : _toggleCadastro,
-            child: Text(
-              _cadastro ? 'Já tenho conta' : 'Pedir para entrar no clube',
-            ),
-          ),
         ],
       ),
     );
   }
 }
 
-class _FieldLabel extends StatelessWidget {
-  const _FieldLabel(this.text);
-  final String text;
+/// O selo "Powered by Netlify" flutua sobre o pé da tela nesse endereço.
+final double _seloNetlify = Uri.base.host.endsWith('.netlify.app') ? 56 : 0;
+
+class _Marca extends StatelessWidget {
+  const _Marca({required this.size, required this.fontSize});
+
+  final double size;
+  final double fontSize;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 8),
-    child: Text(
-      text,
-      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-    ),
-  );
-}
-
-/// Capa do clube: o nome de lado a lado sobre o vermelho, como o título de uma
-/// revista.
-class _Cover extends StatelessWidget {
-  const _Cover({this.wide = false});
-
-  final bool wide;
-
-  @override
-  Widget build(BuildContext context) {
-    final titulo = Text(
-      'ALEXANDRIA',
-      maxLines: 1,
-      style: Theme.of(context).textTheme.headlineLarge
-          ?.copyWith(fontSize: 100, height: 0.9, color: Colors.white),
-    );
-    return ColoredBox(
-      color: AppTheme.defaultAccent,
-      child: SafeArea(
-        bottom: false,
-        right: false,
-        child: Padding(
-          padding: EdgeInsets.all(wide ? 48 : 20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: wide ? MainAxisSize.max : MainAxisSize.min,
-            children: [
-              FittedBox(child: titulo),
-              if (wide) const Spacer() else const SizedBox(height: 12),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Quadrinhos e mangás de um clube de leitura, no '
-                      'celular e no computador.',
-                      style: TextStyle(
-                        fontSize: wide ? 24 : 17,
-                        height: 1.35,
-                        fontWeight: FontWeight.w500,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 20),
-                  ClubEmblem(size: wide ? 200 : 76),
-                ],
-              ),
-            ],
-          ),
-        ),
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      ClubEmblem(size: size),
+      SizedBox(height: size * 0.1),
+      Text(
+        'Visite Alexandria',
+        style: Theme.of(context).textTheme.headlineLarge
+            ?.copyWith(fontSize: fontSize, height: 1),
       ),
-    );
-  }
+    ],
+  );
 }

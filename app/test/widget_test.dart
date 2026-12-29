@@ -8,7 +8,7 @@ void main() {
       (WidgetTester tester) async {
     await tester.pumpWidget(const LeitorQuadrinhosApp());
 
-    expect(find.text('ALEXANDRIA'), findsOneWidget);
+    expect(find.text('Visite Alexandria'), findsOneWidget);
     expect(find.text('Entrar'), findsOneWidget);
     expect(find.text('Nome'), findsNothing);
 
