@@ -7,6 +7,7 @@ import {
 } from '../_shared/google_drive.ts';
 import { Acervo, FOLDER_MIME } from '../_shared/acervo.ts';
 import { varrerPorEditora } from '../_shared/partes.ts';
+import { pedirMinicapas } from './minicapas.ts';
 import { varrerEditora } from './editora.ts';
 
 async function pruneMissingByKey(
@@ -44,6 +45,7 @@ Deno.serve(async (req) => {
     const cronHeader = req.headers.get('x-cron-secret');
     const expectedCron = Deno.env.get('DRIVE_SCAN_CRON_SECRET');
     let adminClient;
+    let peloCron = false;
 
     if (
       cronHeader &&
@@ -51,6 +53,7 @@ Deno.serve(async (req) => {
       expectedCron.length >= 16 &&
       cronHeader === expectedCron
     ) {
+      peloCron = true;
       adminClient = createClient(
         Deno.env.get('SUPABASE_URL')!,
         Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
@@ -128,8 +131,12 @@ Deno.serve(async (req) => {
       editoraFolders.map((f) => f.id),
     );
 
+    // A rotina do GitHub já gera as minicapas depois de varrer.
+    const minicapas = !peloCron &&
+      await pedirMinicapas(Deno.env.get('GITHUB_ACTIONS_TOKEN'));
+
     return new Response(
-      JSON.stringify({ ok: true, counts, atalhosSemAcesso }),
+      JSON.stringify({ ok: true, counts, atalhosSemAcesso, minicapas }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
     );
   } catch (err) {
