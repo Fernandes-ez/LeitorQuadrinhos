@@ -1,18 +1,25 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../shared/services/update_service.dart';
 import '../../../shared/widgets/catalog_widgets.dart';
 import '../../../shared/widgets/club_emblem.dart';
 import '../../../shared/widgets/features_onboarding_sheet.dart';
+import '../../admin/presentation/admin_page.dart';
 import '../../auth/data/device_service.dart';
 import '../../chat/data/chat_service.dart';
 import '../../chat/presentation/chat_groups_page.dart';
+import '../../chat/presentation/chat_room_page.dart';
 import '../../feed/presentation/feed_page.dart';
+import '../../feed/presentation/post_page.dart';
 import '../../library/presentation/library_page.dart';
 import '../../notifications/data/notices_service.dart';
+import '../../notifications/data/push_service.dart';
 import '../../notifications/presentation/notifications_page.dart';
+import '../../notifications/presentation/push_settings.dart';
 import '../../profile/presentation/profile_page.dart';
+import '../../profile/presentation/public_profile_page.dart';
 import '../../search/presentation/search_page.dart';
 import 'inicio_page.dart';
 
@@ -89,7 +96,58 @@ class _HomePageState extends State<HomePage> {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (mounted) await UpdateService.checkForUpdate(context);
       if (mounted) await showFeaturesOnboardingIfNeeded(context);
+      if (mounted) await offerPushIfNeeded(context);
     });
+    PushService.instance.refresh();
+    PushService.instance.destination.addListener(_openPushDestination);
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _openPushDestination(),
+    );
+  }
+
+  @override
+  void dispose() {
+    PushService.instance.destination.removeListener(_openPushDestination);
+    super.dispose();
+  }
+
+  /// Abre, por cima do que estiver na tela, o que a notificação tocada mostra.
+  Future<void> _openPushDestination() async {
+    final destino = PushService.instance.destination.value;
+    if (destino == null || !mounted) return;
+    PushService.instance.destination.value = null;
+    final corte = destino.indexOf(':');
+    final tipo = corte < 0 ? destino : destino.substring(0, corte);
+    final id = destino.substring(corte + 1);
+    try {
+      final Widget? tela = switch (tipo) {
+        'admin' when widget.perfil.isAdmin => const AdminPage(),
+        'post' => PostPage.byId(id),
+        'pessoa' => PublicProfilePage(userId: id),
+        'chat' => ChatRoomPage(
+          grupo: (await ChatService().load(withActivity: false)).minhas
+              .firstWhere((c) => c.id == id)
+              .grupo,
+        ),
+        _ => null,
+      };
+      if (tipo == 'saga') {
+        final saga = await Supabase.instance.client
+            .from('sagas')
+            .select()
+            .eq('id', id)
+            .single();
+        if (mounted) await openSaga(context, saga);
+      } else if (tipo == 'avisos') {
+        await _openNotifications();
+      } else if (tela != null && mounted) {
+        await Navigator.of(context)
+            .push(MaterialPageRoute<void>(builder: (_) => tela));
+        await _loadUnreadChat();
+      }
+    } catch (_) {
+      // Já não existe ou está sem internet: fica a tela em que a pessoa está.
+    }
   }
 
   Future<void> _loadUnreadChat() async {

@@ -56,3 +56,4 @@ jobs:
           supabase functions deploy drive-file --no-verify-jwt --yes
           supabase functions deploy admin-create-user --no-verify-jwt --yes
           supabase functions deploy signup-request --no-verify-jwt --yes
+          supabase functions deploy push --no-verify-jwt --yes

@@ -128,6 +128,10 @@ Deno.serve(async (req) => {
       editoraFolders.map((f) => f.id),
     );
 
+    // O acervo já está salvo: sem o aviso, a próxima varredura avisa.
+    const { error: avisoErr } = await adminClient.rpc('avisar_edicoes_novas');
+    if (avisoErr) console.error('avisar_edicoes_novas', avisoErr);
+
     return new Response(
       JSON.stringify({ ok: true, counts, atalhosSemAcesso }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },

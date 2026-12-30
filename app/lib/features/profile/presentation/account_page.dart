@@ -7,6 +7,8 @@ import '../../../shared/widgets/confirm_dialog.dart';
 import '../../../shared/widgets/features_onboarding_sheet.dart';
 import '../../auth/data/device_service.dart';
 import '../../home/presentation/inicio_page.dart' show secondaryButtonStyle;
+import '../../notifications/data/push_service.dart';
+import '../../notifications/presentation/push_settings.dart';
 
 /// Acesso, aparelhos e a versão do app.
 class AccountPage extends StatefulWidget {
@@ -53,6 +55,7 @@ class _AccountPageState extends State<AccountPage> {
     );
     if (!ok || !mounted) return;
     Navigator.of(context).popUntil((r) => r.isFirst);
+    await PushService.instance.forgetDevice();
     await Supabase.instance.client.auth.signOut();
   }
 
@@ -99,6 +102,20 @@ class _AccountPageState extends State<AccountPage> {
                 for (final a in aparelhos) _device(a),
                 const SizedBox(height: 22),
                 Text('O app', style: titulo),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  minTileHeight: 56,
+                  title: const Text('Notificações'),
+                  trailing: const Icon(
+                    Icons.chevron_right_rounded,
+                    color: AppTheme.textMuted,
+                  ),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const PushSettingsPage(),
+                    ),
+                  ),
+                ),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   minTileHeight: 56,

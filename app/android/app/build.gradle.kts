@@ -90,6 +90,12 @@ kotlin {
     }
 }
 
+dependencies {
+    // Push pelo Google Play Services do aparelho, sem projeto no Firebase.
+    implementation("org.unifiedpush.android:connector:3.3.6")
+    implementation("org.unifiedpush.android:embedded-fcm-distributor:3.1.0")
+}
+
 flutter {
     source = "../.."
 }

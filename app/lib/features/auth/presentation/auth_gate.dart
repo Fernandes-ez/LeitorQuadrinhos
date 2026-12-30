@@ -5,6 +5,8 @@ import '../../../core/config/app_config.dart';
 import '../../home/presentation/home_page.dart';
 import '../../reader/presentation/downloads_page.dart';
 import '../../../shared/widgets/club_emblem.dart';
+import '../../notifications/data/push_service.dart';
+import '../../notifications/presentation/push_settings.dart';
 import '../data/device_service.dart';
 import 'login_page.dart';
 
@@ -156,11 +158,15 @@ class _BlockedScreen extends StatelessWidget {
                       ),
                     ),
                     TextButton(
-                      onPressed: () => Supabase.instance.client.auth.signOut(),
+                      onPressed: () async {
+                        await PushService.instance.forgetDevice();
+                        await Supabase.instance.client.auth.signOut();
+                      },
                       child: const Text('Sair'),
                     ),
                   ],
                 ),
+                if (aguardando) const _NotifyWhenAccepted(),
               ],
             ),
           ),
@@ -168,4 +174,58 @@ class _BlockedScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Quem espera a aprovação pode pedir para ser avisado da resposta.
+class _NotifyWhenAccepted extends StatefulWidget {
+  const _NotifyWhenAccepted();
+
+  @override
+  State<_NotifyWhenAccepted> createState() => _NotifyWhenAcceptedState();
+}
+
+class _NotifyWhenAcceptedState extends State<_NotifyWhenAccepted> {
+  bool _available = false;
+  bool _on = false;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final service = PushService.instance;
+    final (support, on) = await (service.support(), service.isOn()).wait;
+    if (!mounted) return;
+    setState(() {
+      _available =
+          support == PushSupport.canAsk || support == PushSupport.allowed;
+      _on = on;
+    });
+  }
+
+  Future<void> _turnOn() async {
+    setState(() => _busy = true);
+    await turnOnPush(context);
+    await _load();
+    if (mounted) setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) => !_available
+      ? const SizedBox.shrink()
+      : Padding(
+          padding: const EdgeInsets.only(top: 16),
+          child: _on
+              ? const Text('Você vai receber uma notificação com a resposta.')
+              : Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: _busy ? null : _turnOn,
+                    child: const Text('Me avise quando responderem'),
+                  ),
+                ),
+        );
 }
