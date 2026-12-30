@@ -75,3 +75,11 @@ String clockTime(String? iso) {
   String two(int n) => n.toString().padLeft(2, '0');
   return '${two(date.hour)}:${two(date.minute)}';
 }
+
+/// Data de [iso] no aparelho, com o ano, como "29/12/2026".
+String fullDate(String? iso) {
+  final date = DateTime.tryParse(iso ?? '')?.toLocal();
+  if (date == null) return '';
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${two(date.day)}/${two(date.month)}/${date.year}';
+}

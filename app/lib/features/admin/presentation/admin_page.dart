@@ -6,6 +6,7 @@ import '../../../shared/widgets/confirm_dialog.dart';
 import '../../auth/data/device_service.dart';
 import 'edition_requests_section.dart';
 import 'members_tab.dart';
+import 'request_history_page.dart';
 import 'signup_requests_section.dart';
 
 /// Painel exclusivo do administrador: escaneador do Drive, criação de membros e aparelhos.
@@ -1015,6 +1016,16 @@ class _AdminPageState extends State<AdminPage> {
                     const EditionRequestsSection(envios: true),
                     const SizedBox(height: 32),
                     const EditionRequestsSection(),
+                    const SizedBox(height: 32),
+                    _action(
+                      'Histórico de pedidos',
+                      'O que já foi respondido, com a data e quem respondeu',
+                      () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const RequestHistoryPage(),
+                        ),
+                      ),
+                    ),
                   ]),
                   MembersTab(
                     key: ValueKey(_membersVersion),
