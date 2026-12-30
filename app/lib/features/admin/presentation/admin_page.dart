@@ -65,7 +65,8 @@ class _AdminPageState extends State<AdminPage> {
           _scanResult =
               'Escaneado: ${c['editoras']} editora(s), ${c['personagens']} personagem(ns), '
               '${c['sagas']} saga(s), ${c['capitulos']} capítulo(s)'
-              '${rem > 0 ? ', $rem antigo(s) removido(s)' : ''}.';
+              '${rem > 0 ? ', $rem antigo(s) removido(s)' : ''}. '
+              '${data['minicapas'] == true ? 'As minicapas novas ficam prontas em alguns minutos.' : 'As minicapas novas saem na próxima atualização automática.'}';
           _editorasFuture = _loadEditoras();
         });
       } else {
