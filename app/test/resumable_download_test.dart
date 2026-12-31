@@ -105,4 +105,23 @@ void main() {
     await expectLater(run(), throwsA(isA<DioException>()));
     expect(ranges, hasLength(1));
   });
+
+  test('cancelar interrompe sem novas tentativas', () async {
+    dropAfter = [100000];
+    final token = CancelToken();
+    await expectLater(
+      downloadToFile(
+        dio: Dio(),
+        url: 'http://127.0.0.1:${server.port}/',
+        headers: () async => {},
+        dest: dest,
+        cancelToken: token,
+        retryDelay: Duration.zero,
+        onProgress: (_, _) => token.cancel(),
+      ),
+      throwsA(isA<DioException>()),
+    );
+    expect(ranges, hasLength(1));
+    expect(await dest.exists(), isFalse);
+  });
 }

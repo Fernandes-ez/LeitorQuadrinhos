@@ -15,6 +15,7 @@ Future<void> downloadToFile({
   required Future<Map<String, String>> Function() headers,
   required File dest,
   void Function(int received, int? total)? onProgress,
+  CancelToken? cancelToken,
   int maxRetries = 4,
   Duration retryDelay = const Duration(seconds: 2),
 }) async {
@@ -29,6 +30,7 @@ Future<void> downloadToFile({
     try {
       final response = await dio.get<ResponseBody>(
         url,
+        cancelToken: cancelToken,
         options: Options(
           responseType: ResponseType.stream,
           receiveTimeout: const Duration(seconds: 45),

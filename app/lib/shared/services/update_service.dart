@@ -2,9 +2,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:url_launcher/url_launcher.dart';
 
-/// Verifica em `public.app_versoes` se há nova versão do APK e abre o link do Drive.
+import '../widgets/update_dialog.dart';
+import 'update_installer_stub.dart'
+    if (dart.library.io) 'update_installer_io.dart';
+
+/// Verifica em `public.app_versoes` se há nova versão do APK e oferece a atualização.
 class UpdateService {
   const UpdateService._();
 
@@ -42,48 +45,14 @@ class UpdateService {
 
       await showDialog<void>(
         context: context,
-        barrierDismissible: !obrigatoria,
-        builder: (ctx) => PopScope(
-          canPop: !obrigatoria,
-          child: AlertDialog(
-            title: Text('Nova versão disponível ($versao)'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Uma atualização do Alexandria Comics está disponível para download.',
-                ),
-                if (notas.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  Text(
-                    notas,
-                    style: Theme.of(ctx).textTheme.bodySmall,
-                  ),
-                ],
-              ],
-            ),
-            actions: [
-              if (!obrigatoria)
-                TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(),
-                  child: const Text('Depois'),
-                ),
-              FilledButton.icon(
-                onPressed: () async {
-                  final uri = Uri.tryParse(url);
-                  if (uri != null) {
-                    await launchUrl(uri, mode: LaunchMode.externalApplication);
-                  }
-                  if (!obrigatoria && ctx.mounted) {
-                    Navigator.of(ctx).pop();
-                  }
-                },
-                icon: const Icon(Icons.download_rounded),
-                label: const Text('Baixar atualização'),
-              ),
-            ],
-          ),
+        // Um toque fora não pode interromper o download.
+        barrierDismissible: false,
+        builder: (_) => UpdateDialog(
+          versao: versao,
+          notas: notas,
+          obrigatoria: obrigatoria,
+          url: url,
+          installer: plataforma == 'android' ? createUpdateInstaller() : null,
         ),
       );
     } catch (_) {
