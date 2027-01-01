@@ -6,6 +6,7 @@ import '../../../shared/text_utils.dart';
 import '../../../shared/widgets/android_download.dart';
 import '../../../shared/widgets/catalog_widgets.dart';
 import '../../../shared/widgets/sheets.dart';
+import '../../../shared/widgets/twitter_link.dart';
 import '../../admin/presentation/admin_page.dart';
 import '../../auth/data/device_service.dart';
 import '../../catalog/presentation/saga_picker_page.dart';
@@ -263,6 +264,8 @@ class _ProfilePageState extends State<ProfilePage> {
                           const SizedBox(height: 16),
                           const Center(child: AndroidDownloadButton()),
                         ],
+                        const SizedBox(height: 16),
+                        const Center(child: TwitterLink()),
                       ],
                     ),
                   ),
