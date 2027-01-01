@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -8,6 +10,7 @@ export '../../library/data/library_service.dart' show Json;
 
 enum NoticeKind {
   reply,
+  mention,
   comment,
   like,
   follower,
@@ -31,6 +34,7 @@ class Notice {
     this.saga,
     this.capitulo,
     this.postId,
+    this.comentarioId,
   });
 
   final NoticeKind kind;
@@ -48,11 +52,33 @@ class Notice {
   final Json? capitulo;
   final String? postId;
 
+  /// O comentário do Feed que deu origem ao aviso.
+  final String? comentarioId;
+
   /// Envolve a pessoa, e não o acervo.
   bool get comVoce => kind != NoticeKind.release && kind != NoticeKind.weekly;
 
   bool isNew(DateTime desde) =>
       DateTime.tryParse(criadoEm)?.isAfter(desde) ?? false;
+}
+
+/// Um comentário pode responder a pessoa, mencionar e estar no post dela: fica
+/// só o aviso mais direto, nesta ordem.
+List<Notice> dropRepeated(List<Notice> avisos) {
+  const ordem = [NoticeKind.reply, NoticeKind.mention, NoticeKind.comment];
+  final melhor = <String, Notice>{};
+  for (final n in avisos) {
+    final id = n.comentarioId;
+    if (id == null) continue;
+    final atual = melhor[id];
+    if (atual == null || ordem.indexOf(n.kind) < ordem.indexOf(atual.kind)) {
+      melhor[id] = n;
+    }
+  }
+  return [
+    for (final n in avisos)
+      if (n.comentarioId == null || identical(melhor[n.comentarioId], n)) n,
+  ];
 }
 
 /// Junta curtidas na mesma coisa em um aviso só, com a data da mais recente.
@@ -172,6 +198,8 @@ class NoticesService {
     final partes = [
       _followers(inicio),
       _onPosts(inicio),
+      _onPostComments(inicio),
+      _mentions(inicio),
       _onComments(inicio),
       _onReviews(inicio),
       _releases(inicio),
@@ -189,7 +217,7 @@ class NoticesService {
         }),
     ]);
     if (falhas == partes.length) throw erro!;
-    return listas.expand((l) => l).toList()
+    return dropRepeated(listas.expand((l) => l).toList())
       ..sort((a, b) => b.criadoEm.compareTo(a.criadoEm));
   }
 
@@ -245,7 +273,7 @@ class NoticesService {
           .limit(100),
       _client
           .from('feed_comentarios')
-          .select('texto, $campos')
+          .select('id, texto, $campos')
           .eq('feed_posts.usuario_id', _uid)
           .neq('usuario_id', _uid)
           .gt('criado_em', desde)
@@ -275,6 +303,128 @@ class NoticesService {
           criadoEm: c['criado_em'] as String,
           pessoa: _pessoa(c, 'usuario_id'),
           postId: postId(c),
+          comentarioId: c['id'] as String,
+        ),
+    ];
+  }
+
+  /// Respostas e curtidas nos comentários da pessoa no Feed.
+  Future<List<Notice>> _onPostComments(String desde) async {
+    final meus = await _client
+        .from('feed_comentarios')
+        .select('id, post_id')
+        .eq('usuario_id', _uid)
+        .order('criado_em', ascending: false)
+        .limit(100);
+    if (meus.isEmpty) return const [];
+    final posts = {
+      for (final c in meus) c['id'] as String: c['post_id'] as String,
+    };
+    final ids = posts.keys.toList();
+    final (respostas, curtidas) = await (
+      _client
+          .from('feed_comentarios')
+          .select(
+            'id, post_id, usuario_id, texto, criado_em, '
+            'perfis!feed_comentarios_usuario_id_fkey(nome, avatar_url), '
+            'feed_posts(contem_spoiler)',
+          )
+          .inFilter('resposta_a', ids)
+          .neq('usuario_id', _uid)
+          .gt('criado_em', desde)
+          .order('criado_em', ascending: false)
+          .limit(50),
+      _client
+          .from('feed_comentarios_curtidas')
+          .select(
+            'usuario_id, comentario_id, criado_em, perfis(nome, avatar_url)',
+          )
+          .inFilter('comentario_id', ids)
+          .neq('usuario_id', _uid)
+          .gt('criado_em', desde)
+          .order('criado_em', ascending: false)
+          .limit(100),
+    ).wait;
+    return [
+      for (final r in respostas)
+        Notice(
+          kind: NoticeKind.reply,
+          destaque: _pessoa(r, 'usuario_id')['nome'] as String,
+          texto: 'respondeu seu comentário',
+          citacao: _semSpoiler(r, r['feed_posts'] as Map?),
+          criadoEm: r['criado_em'] as String,
+          pessoa: _pessoa(r, 'usuario_id'),
+          postId: r['post_id'] as String,
+          comentarioId: r['id'] as String,
+        ),
+      ...groupLikes([
+        for (final c in curtidas)
+          {
+            'alvo': c['comentario_id'],
+            'post_id': posts[c['comentario_id']],
+            'pessoa': _pessoa(c, 'usuario_id'),
+            'criado_em': c['criado_em'],
+            'texto': 'seu comentário no Feed',
+          },
+      ]),
+    ];
+  }
+
+  /// O texto, ou nada quando o post tem spoiler.
+  static String _semSpoiler(Json row, Map<dynamic, dynamic>? post) =>
+      post?['contem_spoiler'] == true ? '' : (row['texto'] as String?) ?? '';
+
+  /// Posts e comentários que marcaram a pessoa.
+  Future<List<Notice>> _mentions(String desde) async {
+    final eu = jsonEncode([
+      {'tipo': 'pessoa', 'id': _uid},
+    ]);
+    final (posts, comentarios) = await (
+      _client
+          .from('feed_posts')
+          .select(
+            'id, usuario_id, texto, contem_spoiler, criado_em, '
+            'perfis!feed_posts_usuario_id_fkey(nome, avatar_url)',
+          )
+          .contains('marcas', eu)
+          .neq('usuario_id', _uid)
+          .gt('criado_em', desde)
+          .order('criado_em', ascending: false)
+          .limit(50),
+      _client
+          .from('feed_comentarios')
+          .select(
+            'id, post_id, usuario_id, texto, criado_em, '
+            'perfis!feed_comentarios_usuario_id_fkey(nome, avatar_url), '
+            'feed_posts(contem_spoiler)',
+          )
+          .contains('marcas', eu)
+          .neq('usuario_id', _uid)
+          .gt('criado_em', desde)
+          .order('criado_em', ascending: false)
+          .limit(50),
+    ).wait;
+    return [
+      for (final p in posts)
+        Notice(
+          kind: NoticeKind.mention,
+          destaque: _pessoa(p, 'usuario_id')['nome'] as String,
+          texto: 'mencionou você em um post',
+          citacao: _semSpoiler(p, p),
+          criadoEm: p['criado_em'] as String,
+          pessoa: _pessoa(p, 'usuario_id'),
+          postId: p['id'] as String,
+        ),
+      for (final c in comentarios)
+        Notice(
+          kind: NoticeKind.mention,
+          destaque: _pessoa(c, 'usuario_id')['nome'] as String,
+          texto: 'mencionou você em um comentário',
+          citacao: _semSpoiler(c, c['feed_posts'] as Map?),
+          criadoEm: c['criado_em'] as String,
+          pessoa: _pessoa(c, 'usuario_id'),
+          postId: c['post_id'] as String,
+          comentarioId: c['id'] as String,
         ),
     ];
   }

@@ -9,6 +9,7 @@ import '../../home/presentation/inicio_page.dart' show secondaryButtonStyle;
 import '../../library/data/library_service.dart';
 import '../../reader/presentation/edge_pull_layer.dart' show editionLabel;
 import '../data/feed_service.dart' show FeedService;
+import 'mention_field.dart';
 
 /// Escrever no Feed. Devolve `true` depois de publicar.
 class ComposePage extends StatefulWidget {
@@ -19,7 +20,8 @@ class ComposePage extends StatefulWidget {
 }
 
 class _ComposePageState extends State<ComposePage> {
-  final _texto = TextEditingController();
+  final _texto = MentionController();
+  final _foco = FocusNode();
   Json? _saga;
   Json? _capitulo;
   bool _spoiler = false;
@@ -38,6 +40,7 @@ class _ComposePageState extends State<ComposePage> {
   @override
   void dispose() {
     _texto.dispose();
+    _foco.dispose();
     super.dispose();
   }
 
@@ -68,6 +71,7 @@ class _ComposePageState extends State<ComposePage> {
         sagaId: _saga?['id'] as String?,
         capituloId: _capitulo?['id'] as String?,
         spoiler: _spoiler,
+        marcas: _texto.marcas,
       );
       if (mounted) Navigator.pop(context, true);
     } catch (_) {
@@ -112,6 +116,7 @@ class _ComposePageState extends State<ComposePage> {
                       const SizedBox(height: 8),
                       TextField(
                         controller: _texto,
+                        focusNode: _foco,
                         autofocus: true,
                         minLines: 5,
                         maxLines: 10,
@@ -123,6 +128,23 @@ class _ComposePageState extends State<ComposePage> {
                           fillColor: AppTheme.surfaceElevated,
                         ),
                       ),
+                      MentionSuggestions(controller: _texto),
+                      if (_texto.active == null)
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton(
+                            onPressed: () {
+                              _foco.requestFocus();
+                              _texto.startMention();
+                            },
+                            style: TextButton.styleFrom(
+                              foregroundColor: AppTheme.textPrimary,
+                              padding: EdgeInsets.zero,
+                              minimumSize: const Size(48, 48),
+                            ),
+                            child: const Text('@ Marcar alguém ou uma saga'),
+                          ),
+                        ),
                       const SizedBox(height: 14),
                       const Text('Sobre qual saga?', style: _label),
                       const SizedBox(height: 8),

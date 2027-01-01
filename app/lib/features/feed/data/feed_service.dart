@@ -2,7 +2,10 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../library/data/library_service.dart' show Json;
 
+import 'mentions.dart';
+
 export '../../library/data/library_service.dart' show Json;
+export 'mentions.dart' show Mention;
 
 /// Um post do Feed com as reações do clube.
 class FeedPost {
@@ -31,11 +34,52 @@ class FeedPost {
   String get tipo => (data['tipo'] as String?) ?? 'post';
   bool get spoiler => data['contem_spoiler'] == true;
   String? get criadoEm => data['criado_em'] as String?;
+  late final List<Mention> marcas = Mention.parseAll(data['marcas']);
   Json? get saga => _map(data['sagas']);
   Json? get capitulo => _map(data['capitulos']);
   int? get pagina => (data['pagina'] as num?)?.toInt();
 
   static Json? _map(Object? v) => v is Map ? Json.from(v) : null;
+}
+
+/// Um comentário de um post, com as curtidas e as respostas.
+class FeedComment {
+  FeedComment(this.data, {this.likes = 0, this.liked = false});
+
+  final Json data;
+  int likes;
+  bool liked;
+
+  /// Da mais antiga à mais recente. Só os comentários que abrem conversa têm.
+  final List<FeedComment> respostas = [];
+
+  String get id => data['id'] as String;
+  String get autorId => data['usuario_id'] as String;
+  String get autor =>
+      ((data['perfis'] as Map?)?['nome'] as String?) ?? 'Membro';
+  String? get avatarUrl => (data['perfis'] as Map?)?['avatar_url'] as String?;
+  String get texto => (data['texto'] as String?) ?? '';
+  String? get criadoEm => data['criado_em'] as String?;
+  late final List<Mention> marcas = Mention.parseAll(data['marcas']);
+}
+
+/// Monta as conversas de um post a partir das linhas do banco, em ordem de
+/// data. [uid] é quem está vendo.
+List<FeedComment> buildThreads(List<Json> rows, String uid) {
+  final porId = <String, FeedComment>{};
+  for (final r in rows) {
+    final curtidas = (r['feed_comentarios_curtidas'] as List?) ?? const [];
+    porId[r['id'] as String] = FeedComment(
+      r,
+      likes: curtidas.length,
+      liked: curtidas.any((c) => (c as Map)['usuario_id'] == uid),
+    );
+  }
+  final raizes = <FeedComment>[];
+  for (final c in porId.values) {
+    (porId[c.data['parent_id']]?.respostas ?? raizes).add(c);
+  }
+  return raizes;
 }
 
 class PollOption {
@@ -165,15 +209,44 @@ class FeedService {
             .eq('usuario_id', uid)
             .eq('post_id', postId);
 
-  Future<List<Json>> loadComments(String postId) => _client
-      .from('feed_comentarios')
-      .select('id, usuario_id, texto, criado_em, perfis(nome, avatar_url)')
-      .eq('post_id', postId)
-      .order('criado_em', ascending: true);
+  /// As conversas do post, da mais antiga à mais recente.
+  Future<List<FeedComment>> loadComments(String postId) async => buildThreads(
+    await _client
+        .from('feed_comentarios')
+        .select(
+          'id, usuario_id, parent_id, texto, marcas, criado_em, '
+          'perfis!feed_comentarios_usuario_id_fkey(nome, avatar_url), '
+          'feed_comentarios_curtidas(usuario_id)',
+        )
+        .eq('post_id', postId)
+        .order('criado_em', ascending: true),
+    uid,
+  );
 
-  Future<void> addComment(String postId, String texto) => _client
-      .from('feed_comentarios')
-      .insert({'post_id': postId, 'usuario_id': uid, 'texto': texto});
+  /// Comenta em [postId] ou responde ao comentário [respostaA].
+  Future<void> addComment(
+    String postId,
+    String texto, {
+    List<Mention> marcas = const [],
+    String? respostaA,
+  }) => _client.from('feed_comentarios').insert({
+    'post_id': postId,
+    'usuario_id': uid,
+    'texto': texto,
+    'marcas': [for (final m in marcas) m.toJson()],
+    'resposta_a': respostaA,
+  });
+
+  Future<void> setCommentLiked(String id, {required bool liked}) => liked
+      ? _client.from('feed_comentarios_curtidas').insert({
+          'usuario_id': uid,
+          'comentario_id': id,
+        })
+      : _client
+            .from('feed_comentarios_curtidas')
+            .delete()
+            .eq('usuario_id', uid)
+            .eq('comentario_id', id);
 
   Future<void> deleteComment(String id) =>
       _client.from('feed_comentarios').delete().eq('id', id);
@@ -183,6 +256,7 @@ class FeedService {
     String? sagaId,
     String? capituloId,
     bool spoiler = false,
+    List<Mention> marcas = const [],
   }) => _client.from('feed_posts').insert({
     'usuario_id': uid,
     'tipo': 'post',
@@ -190,6 +264,7 @@ class FeedService {
     'saga_id': sagaId,
     'capitulo_id': capituloId,
     'contem_spoiler': spoiler,
+    'marcas': [for (final m in marcas) m.toJson()],
   });
 
   Future<void> deletePost(String id) =>

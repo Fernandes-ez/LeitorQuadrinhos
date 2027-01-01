@@ -12,6 +12,7 @@ import '../../home/presentation/inicio_page.dart' show secondaryButtonStyle;
 import '../../profile/presentation/public_profile_page.dart';
 import '../../reader/presentation/edge_pull_layer.dart' show editionLabel;
 import '../data/feed_service.dart';
+import 'mention_text.dart';
 import 'post_page.dart';
 
 /// Um post: quem escreveu, o texto, a saga citada e as reações.
@@ -203,7 +204,11 @@ class _PostCardState extends State<PostCard> {
         : (texto: _post.texto, detalhes: const <String>[]);
     return [
       if (texto.isNotEmpty)
-        Text(texto, style: const TextStyle(fontSize: 16, height: 1.45)),
+        MentionText(
+          texto,
+          marcas: _post.marcas,
+          style: const TextStyle(fontSize: 16, height: 1.45),
+        ),
       if (detalhes.isNotEmpty) ...[
         const SizedBox(height: 6),
         Text(

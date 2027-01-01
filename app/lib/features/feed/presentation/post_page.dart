@@ -9,6 +9,9 @@ import '../../../shared/widgets/sheets.dart';
 import '../../../shared/widgets/user_avatar.dart';
 import '../../profile/presentation/public_profile_page.dart';
 import '../data/feed_service.dart';
+import '../data/mentions.dart' show MentionKind;
+import 'mention_field.dart';
+import 'mention_text.dart';
 import 'post_card.dart';
 
 /// Um post com os comentários. Devolve `true` quando o post foi apagado.
@@ -34,10 +37,13 @@ class PostPage extends StatefulWidget {
 
 class _PostPageState extends State<PostPage> {
   final _service = FeedService();
-  final _texto = TextEditingController();
+  final _texto = MentionController();
   final _foco = FocusNode();
   late FeedPost? _post = widget.post;
-  List<Json>? _comments;
+  List<FeedComment>? _comments;
+
+  /// O comentário que está sendo respondido.
+  FeedComment? _respondendo;
   bool _failed = false;
   bool _missing = false;
   bool _sending = false;
@@ -67,7 +73,7 @@ class _PostPageState extends State<PostPage> {
       if (!mounted) return;
       setState(() {
         _comments = rows;
-        _post!.comments = rows.length;
+        _post!.comments = rows.fold(0, (n, c) => n + 1 + c.respostas.length);
       });
     } catch (_) {
       if (mounted) setState(() => _failed = _comments == null);
@@ -79,8 +85,14 @@ class _PostPageState extends State<PostPage> {
     if (texto.isEmpty || _sending || _post == null) return;
     setState(() => _sending = true);
     try {
-      await _service.addComment(_post!.id, texto);
+      await _service.addComment(
+        _post!.id,
+        texto,
+        marcas: _texto.marcas,
+        respostaA: _respondendo?.id,
+      );
       _texto.clear();
+      _respondendo = null;
       await _load();
     } catch (_) {
       if (mounted) showMessage(context, 'Não deu para enviar. Tente de novo.');
@@ -89,16 +101,54 @@ class _PostPageState extends State<PostPage> {
     }
   }
 
-  Future<void> _deleteComment(Json c) async {
+  /// Tira o nome que a resposta anterior pôs sozinha, se só houver ele.
+  void _dropAutoName() {
+    final nome = _respondendo?.autor.trim();
+    if (nome != null && _texto.text.trim() == '@$nome') _texto.clear();
+  }
+
+  void _reply(FeedComment c, {required bool dentro}) {
+    _dropAutoName();
+    setState(() => _respondendo = c);
+    // Dentro da conversa, o nome mostra a quem se respondeu.
+    if (dentro && c.autorId != _service.uid) {
+      _texto.prepend(
+        Mention(kind: MentionKind.pessoa, id: c.autorId, nome: c.autor.trim()),
+      );
+    }
+    _foco.requestFocus();
+  }
+
+  Future<void> _toggleLike(FeedComment c) async {
+    final liked = !c.liked;
+    void set(bool v) {
+      c.liked = v;
+      c.likes += v ? 1 : -1;
+    }
+
+    setState(() => set(liked));
+    try {
+      await _service.setCommentLiked(c.id, liked: liked);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => set(!liked));
+      showMessage(context, 'Não deu para salvar a curtida. Tente de novo.');
+    }
+  }
+
+  Future<void> _deleteComment(FeedComment c) async {
     final ok = await confirmAction(
       context,
       title: 'Apagar o comentário?',
-      message: 'Ele sai do post para todos.',
+      message: c.respostas.isEmpty
+          ? 'Ele sai do post para todos.'
+          : 'Ele e as respostas saem do post para todos.',
       confirmLabel: 'Apagar',
     );
     if (!ok) return;
     try {
-      await _service.deleteComment(c['id'] as String);
+      await _service.deleteComment(c.id);
+      if (_respondendo?.id == c.id) _respondendo = null;
       await _load();
     } catch (_) {
       if (mounted) showMessage(context, 'Não deu para apagar. Tente de novo.');
@@ -155,10 +205,23 @@ class _PostPageState extends State<PostPage> {
                           ],
                         ),
                       ),
+                      MentionSuggestions(controller: _texto),
+                      if (_respondendo case final c?) _replyBar(c),
                       MessageField(
                         controller: _texto,
                         focusNode: _foco,
-                        hint: 'Escreva um comentário',
+                        leading: IconButton(
+                          tooltip: 'Marcar alguém ou uma saga',
+                          icon: const Icon(Icons.alternate_email_rounded),
+                          color: AppTheme.textMuted,
+                          onPressed: () {
+                            _foco.requestFocus();
+                            _texto.startMention();
+                          },
+                        ),
+                        hint: _respondendo == null
+                            ? 'Escreva um comentário'
+                            : 'Escreva uma resposta',
                         sending: _sending,
                         onSend: _send,
                       ),
@@ -192,16 +255,50 @@ class _PostPageState extends State<PostPage> {
         ),
       ];
     }
-    return [for (final c in comments) _comment(c)];
+    return [
+      for (final c in comments) ...[
+        _comment(c),
+        for (final r in c.respostas)
+          Padding(
+            padding: const EdgeInsets.only(left: 48),
+            child: _comment(r, dentro: true),
+          ),
+      ],
+    ];
   }
 
-  Widget _comment(Json c) {
-    final perfil = c['perfis'] as Map?;
-    final nome = (perfil?['nome'] as String?) ?? 'Membro';
-    final autorId = c['usuario_id'] as String;
-    final meu = autorId == _service.uid;
+  Widget _replyBar(FeedComment c) => Container(
+    color: AppTheme.surfaceCard,
+    padding: const EdgeInsets.only(left: 20, right: 8),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            c.autorId == _service.uid
+                ? 'Respondendo ao seu comentário'
+                : 'Respondendo a ${c.autor}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 14, color: AppTheme.textMuted),
+          ),
+        ),
+        IconButton(
+          tooltip: 'Cancelar a resposta',
+          icon: const Icon(Icons.close_rounded, size: 20),
+          onPressed: () {
+            _dropAutoName();
+            setState(() => _respondendo = null);
+          },
+        ),
+      ],
+    ),
+  );
+
+  /// [dentro] de uma conversa, o comentário é uma resposta.
+  Widget _comment(FeedComment c, {bool dentro = false}) {
+    final meu = c.autorId == _service.uid;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 18),
+      padding: const EdgeInsets.only(bottom: 6),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -210,13 +307,13 @@ class _PostPageState extends State<PostPage> {
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute<void>(
                 builder: (_) =>
-                    PublicProfilePage(userId: autorId, initialName: nome),
+                    PublicProfilePage(userId: c.autorId, initialName: c.autor),
               ),
             ),
             child: UserAvatar(
-              name: nome,
-              avatarUrl: perfil?['avatar_url'] as String?,
-              radius: 18,
+              name: c.autor,
+              avatarUrl: c.avatarUrl,
+              radius: dentro ? 14 : 18,
             ),
           ),
           const SizedBox(width: 12),
@@ -226,14 +323,14 @@ class _PostPageState extends State<PostPage> {
               children: [
                 Text.rich(
                   TextSpan(
-                    text: meu ? 'Você' : nome,
+                    text: meu ? 'Você' : c.autor,
                     style: const TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w700,
                     ),
                     children: [
                       TextSpan(
-                        text: '  ${relativeTime(c['criado_em'] as String?)}',
+                        text: '  ${relativeTime(c.criadoEm)}',
                         style: const TextStyle(
                           fontWeight: FontWeight.w400,
                           color: AppTheme.textMuted,
@@ -243,9 +340,30 @@ class _PostPageState extends State<PostPage> {
                   ),
                 ),
                 const SizedBox(height: 2),
-                Text(
-                  (c['texto'] as String?) ?? '',
+                MentionText(
+                  c.texto,
+                  marcas: c.marcas,
                   style: const TextStyle(fontSize: 15, height: 1.45),
+                ),
+                Row(
+                  children: [
+                    LikeButton(
+                      count: c.likes,
+                      liked: c.liked,
+                      label: 'Curtir o comentário de ${c.autor}',
+                      onTap: () => _toggleLike(c),
+                    ),
+                    const SizedBox(width: 12),
+                    TextButton(
+                      onPressed: () => _reply(c, dentro: dentro),
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppTheme.textMuted,
+                        minimumSize: const Size(48, 48),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      child: const Text('Responder'),
+                    ),
+                  ],
                 ),
               ],
             ),

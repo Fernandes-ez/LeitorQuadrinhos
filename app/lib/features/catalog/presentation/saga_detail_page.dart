@@ -50,13 +50,23 @@ String startReadingLabel({
   );
 }
 
+/// Se a edição está em [pasta] ou em uma pasta dentro dela.
+@visibleForTesting
+bool inEditionGroup(Json cap, String pasta) {
+  final grupo = splitEditionGroup(cap).group;
+  return grupo == pasta || (grupo?.startsWith('$pasta • ') ?? false);
+}
+
 enum _Tab { edicoes, opinioes }
 
 /// Página da saga: ler, guardar, avaliar, seguir, indicar e escolher a edição.
 class SagaDetailPage extends StatefulWidget {
-  const SagaDetailPage({super.key, required this.saga});
+  const SagaDetailPage({super.key, required this.saga, this.pasta});
 
   final Json saga;
+
+  /// Começa mostrando só as edições desta pasta da saga.
+  final String? pasta;
 
   @override
   State<SagaDetailPage> createState() => _SagaDetailPageState();
@@ -95,6 +105,7 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
   _Tab _tab = _Tab.edicoes;
   bool _desc = false;
   bool _soNaoLidas = false;
+  late bool _soPasta = widget.pasta != null;
   bool _sinopseInteira = false;
 
   String get _sagaId => _saga['id'] as String;
@@ -1175,6 +1186,12 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
             icon: const Icon(Icons.swap_vert_rounded, size: 20),
             label: Text(_desc ? 'Mais novas' : 'Mais antigas'),
           ),
+          if (widget.pasta case final pasta?)
+            _SmallPill(
+              label: 'Só $pasta',
+              selected: _soPasta,
+              onTap: () => setState(() => _soPasta = !_soPasta),
+            ),
           _SmallPill(
             label: 'Não lidas',
             selected: _soNaoLidas,
@@ -1230,6 +1247,9 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
 
   Widget _editions(List<Json> caps, Json? alvo, EdgeInsets margin) {
     var lista = _soNaoLidas ? caps.where((c) => !_lida(c)).toList() : caps;
+    if (_soPasta) {
+      lista = lista.where((c) => inEditionGroup(c, widget.pasta!)).toList();
+    }
     if (_desc) lista = lista.reversed.toList();
     if (lista.isEmpty) {
       return SliverPadding(
@@ -1240,6 +1260,8 @@ class _SagaDetailPageState extends State<SagaDetailPage> {
             child: Text(
               caps.isEmpty
                   ? 'Esta saga ainda não tem edições.'
+                  : _soPasta && !_soNaoLidas
+                  ? 'Esta pasta não está mais na saga.'
                   : 'Você já leu todas as edições.',
               style: const TextStyle(color: AppTheme.textMuted, fontSize: 15),
             ),
