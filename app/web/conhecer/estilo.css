@@ -37,7 +37,7 @@ p,dd{text-wrap:pretty}
 .heroi{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.02fr);align-items:center;gap:clamp(24px,4vw,64px);padding:8px var(--margem) clamp(40px,5vw,72px)}
 h1{font-size:clamp(44px,5.2vw,84px)}
 .apoio{font-size:clamp(19px,1.5vw,23px);line-height:1.45;max-width:27em;margin:22px 0 30px}
-.estante{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(6px,.7vw,10px)}
+.estante{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:clamp(6px,.7vw,10px)}
 .estante img{width:100%;aspect-ratio:2/3;object-fit:cover}
 
 /* Página de quadrinho: calha clara, quadros de tamanhos diferentes e um corte na diagonal. */
