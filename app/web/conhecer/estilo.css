@@ -34,19 +34,11 @@ p,dd{text-wrap:pretty}
 .botao.escuro{background:#262A36}
 .botao.escuro:hover{background:#343A4B}
 
-.heroi{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.02fr);align-items:center;gap:clamp(24px,4vw,64px);padding-left:var(--margem)}
+.heroi{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.02fr);align-items:center;gap:clamp(24px,4vw,64px);padding:8px var(--margem) clamp(40px,5vw,72px)}
 h1{font-size:clamp(44px,5.2vw,84px)}
 .apoio{font-size:clamp(19px,1.5vw,23px);line-height:1.45;max-width:27em;margin:22px 0 30px}
-.tira{width:100%}
-
-/* Capas empilhadas em cima da mesa, tortas de leve. */
-.pilha{display:flex;padding:clamp(36px,4vw,60px) var(--margem) clamp(56px,6vw,96px)}
-.pilha img{flex:none;width:clamp(120px,15vw,230px);aspect-ratio:5/7;object-fit:cover;margin-right:calc((100vw - 2*var(--margem) - 12*clamp(120px,15vw,230px))/11);transition:transform .25s}
-.pilha img:last-child{margin-right:0}
-.pilha img:nth-child(3n+1){transform:rotate(-2.500deg)}
-.pilha img:nth-child(4n+2){transform:translateY(12px) rotate(1.500deg)}
-.pilha img:nth-child(5n+3){transform:translateY(-8px) rotate(3deg)}
-.pilha img:hover{transform:translateY(-22px)}
+.estante{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(6px,.7vw,10px)}
+.estante img{width:100%;aspect-ratio:2/3;object-fit:cover}
 
 /* Página de quadrinho: calha clara, quadros de tamanhos diferentes e um corte na diagonal. */
 .pagina{background:var(--papel);padding:var(--calha);display:grid;gap:var(--calha);grid-template-columns:repeat(12,minmax(0,1fr))}
@@ -67,10 +59,12 @@ h1{font-size:clamp(44px,5.2vw,84px)}
 .q4 .fala{align-self:center}
 
 .ideia,.indica,.duvidas,.fim{padding:clamp(72px,8vw,120px) var(--margem) 0}
-.ideia{display:grid;grid-template-columns:1.15fr 1fr;gap:20px clamp(32px,6vw,96px)}
-.ideia h2{font-size:clamp(42px,5.4vw,80px)}
-.ideia p{font-size:clamp(19px,1.5vw,22px);max-width:28em}
+.ideia{display:grid;grid-template-columns:1fr 1.15fr;gap:32px clamp(32px,6vw,96px);align-items:center}
+.ideia h2{font-size:clamp(40px,4.6vw,70px);margin-bottom:22px}
+.ideia p{max-width:29em}
 .ideia p+p{margin-top:16px}
+.ideia figure{margin:0}
+figcaption{color:var(--suave);font-size:16px;margin-top:10px}
 
 .indica{display:grid;grid-template-columns:1.15fr 1fr;gap:40px clamp(32px,6vw,96px);align-items:center}
 form{margin-top:24px;display:grid;grid-template-columns:1fr auto;gap:10px;max-width:600px}
@@ -94,15 +88,10 @@ footer p{max-width:60em}
 footer p+p{margin-top:8px}
 footer a{text-underline-offset:3px}
 
-@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.pilha img,.botao{transition:none}}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.botao{transition:none}}
 
 @media (max-width:860px){
-  .heroi{grid-template-columns:1fr;padding:20px 0 0;gap:32px}
-  .heroi-texto{padding:0 var(--margem)}
-  .pilha{padding-block:40px 56px}
-  .pilha img{width:31vw;margin-right:calc((100vw - 2*var(--margem) - 7*31vw)/6)}
-  .pilha img:nth-child(7){margin-right:0}
-  .pilha img:nth-child(n+8){display:none}
+  .heroi{grid-template-columns:1fr;padding-top:20px;gap:32px}
   .q1,.q4{grid-template:auto/1fr;height:auto}
   .q4 img{height:auto}
   .topo{gap:18px}.topo-link{font-size:16px}

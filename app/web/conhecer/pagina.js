@@ -20,18 +20,18 @@ document.querySelector('#indica-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const gibi = campo.value.trim();
   if (!gibi) {
-    retorno.textContent = 'Faltou escrever o nome.';
+    retorno.textContent = 'Escreva o nome primeiro.';
     campo.focus();
     return;
   }
   const url = location.href.split(/[?#]/)[0];
-  const text = `lê ${gibi} e depois me conta o que achou`;
+  const text = `Acho que você vai gostar de ${gibi}. Depois me conta o que achou.`;
   if (navigator.share) {
     try {
       await navigator.share({ text, url });
-      retorno.textContent = 'Foi!';
+      retorno.textContent = 'Enviado.';
     } catch (erro) {
-      if (erro.name !== 'AbortError') retorno.textContent = 'Não rolou. Tenta de novo?';
+      if (erro.name !== 'AbortError') retorno.textContent = 'Não deu certo. Tente de novo.';
     }
   } else {
     window.open(`https://wa.me/?text=${encodeURIComponent(`${text} ${url}`)}`, '_blank', 'noopener');
