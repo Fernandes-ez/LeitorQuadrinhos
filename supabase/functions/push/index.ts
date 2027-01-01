@@ -6,11 +6,11 @@ import {
   generateVapidKeys,
   importVapidKeys,
   PushMessageError,
-  Urgency,
 } from 'jsr:@negrel/webpush@0.5.0';
 
 import { corsHeaders } from '../_shared/google_drive.ts';
 import { emParalelo } from '../_shared/paralelo.ts';
+import { enviarPush } from '../_shared/web_push.ts';
 
 /// Os serviços de push pedem um contato de quem envia.
 const CONTATO = 'https://alexandriaaa.netlify.app';
@@ -90,20 +90,20 @@ Deno.serve(async (req) => {
       await emParalelo(avisos, ENVIOS_JUNTOS, async (a: any) => {
         if (encerrados.has(a.endpoint)) return;
         try {
-          await servidor
-            .subscribe({
+          await enviarPush(
+            servidor,
+            {
               endpoint: a.endpoint,
               keys: { p256dh: a.p256dh, auth: a.auth },
-            })
-            .pushTextMessage(
-              JSON.stringify({
-                titulo: a.titulo,
-                corpo: a.corpo,
-                destino: a.destino,
-                marca: a.marca,
-              }),
-              { ttl: VALIDADE_S, urgency: Urgency.High },
-            );
+            },
+            JSON.stringify({
+              titulo: a.titulo,
+              corpo: a.corpo,
+              destino: a.destino,
+              marca: a.marca,
+            }),
+            VALIDADE_S,
+          );
           enviados++;
         } catch (err) {
           falhas++;
