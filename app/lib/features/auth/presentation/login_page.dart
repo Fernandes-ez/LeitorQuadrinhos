@@ -21,8 +21,9 @@ class _LoginPageState extends State<LoginPage> {
   final _nomeController = TextEditingController();
   final _mensagemController = TextEditingController();
 
-  /// Mostra o pedido de cadastro no lugar do login.
-  bool _cadastro = false;
+  /// Mostra o pedido de cadastro no lugar do login. A página de divulgação
+  /// abre o site já aqui, com `?cadastro` no endereço.
+  bool _cadastro = Uri.base.queryParameters.containsKey('cadastro');
   bool _loading = false;
   bool _obscurePassword = true;
   String? _errorMessage;
