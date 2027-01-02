@@ -1,7 +1,12 @@
 export const SITE = 'https://alexandriaaa.netlify.app';
 
 export interface EmailDaFila {
-  tipo: 'confirmacao' | 'aceito' | 'recusado' | 'banimento';
+  tipo:
+    | 'confirmacao'
+    | 'aceito'
+    | 'recusado'
+    | 'banimento'
+    | 'desbanimento';
   nome: string;
   codigo: string | null;
   motivo: string | null;
@@ -80,6 +85,18 @@ function conteudo(e: EmailDaFila): Conteudo {
               'de forma permanente.',
           ...(e.motivo ? [`Motivo: ${e.motivo}`] : []),
         ],
+        rodape: 'Você recebeu este e-mail porque tem uma conta no ' +
+          'Alexandria Comics.',
+      };
+    case 'desbanimento':
+      return {
+        assunto: 'Seu acesso ao Alexandria voltou',
+        titulo: 'Seu acesso voltou',
+        paragrafos: [
+          `Olá, ${e.nome}. O administrador cancelou seu banimento. Você já ` +
+          'pode entrar de novo, com o mesmo e-mail e a mesma senha.',
+        ],
+        botao: { texto: 'Entrar no Alexandria', link: SITE },
         rodape: 'Você recebeu este e-mail porque tem uma conta no ' +
           'Alexandria Comics.',
       };
