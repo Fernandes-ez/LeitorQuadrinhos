@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../shared/widgets/confirm_dialog.dart';
+import '../../../shared/widgets/sheets.dart';
 
 import '../../auth/data/device_service.dart';
 import 'edition_requests_section.dart';
@@ -529,20 +530,15 @@ class _AdminPageState extends State<AdminPage> {
         .eq('id', perfil.id);
   }
 
-  Future<void> _toggleAtivo(PerfilUsuario perfil) async {
-    if (perfil.ativo) {
-      final ok = await confirmAction(
-        context,
-        title: 'Desativar ${perfil.nome}?',
-        message: 'A pessoa perde o acesso ao app até ser reativada.',
-        confirmLabel: 'Desativar',
-      );
-      if (!ok) return;
+  Future<void> _restoreAccess(PerfilUsuario perfil) async {
+    try {
+      await _client.rpc<void>('devolver_acesso', params: {'p_id': perfil.id});
+      if (mounted) showMessage(context, '${perfil.nome} voltou a ter acesso.');
+    } catch (_) {
+      if (mounted) {
+        showMessage(context, 'Não deu para devolver o acesso. Tente de novo.');
+      }
     }
-    await _client
-        .from('perfis')
-        .update({'ativo': !perfil.ativo})
-        .eq('id', perfil.id);
   }
 
   Future<void> _showEditDeviceLimitDialog(PerfilUsuario perfil) async {
@@ -1032,7 +1028,7 @@ class _AdminPageState extends State<AdminPage> {
                     onCreate: _showCreateUserDialog,
                     onLimit: _showEditDeviceLimitDialog,
                     onReset: _resetDevices,
-                    onToggle: _toggleAtivo,
+                    onRestore: _restoreAccess,
                   ),
                   lista([
                     Text('Publicar no clube', style: titulo),

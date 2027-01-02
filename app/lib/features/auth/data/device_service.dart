@@ -6,6 +6,32 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../shared/text_utils.dart';
+
+/// Banimento em vigor. Sem [ate], é permanente.
+class Banimento {
+  const Banimento({this.ate, this.motivo = ''});
+
+  final DateTime? ate;
+  final String motivo;
+
+  /// Nulo quando não há banimento ou o prazo já acabou.
+  static Banimento? fromMap(Map<dynamic, dynamic>? map, {DateTime? now}) {
+    if (map == null) return null;
+    final ate = DateTime.tryParse(map['ate'] as String? ?? '');
+    if (ate != null && !ate.isAfter(now ?? DateTime.now())) return null;
+    return Banimento(ate: ate, motivo: map['motivo'] as String? ?? '');
+  }
+
+  /// "até 09/01/2027 às 14:30" ou "para sempre".
+  String get prazo {
+    final iso = ate?.toIso8601String();
+    return iso == null
+        ? 'para sempre'
+        : 'até ${fullDate(iso)} às ${clockTime(iso)}';
+  }
+}
+
 class PerfilUsuario {
   const PerfilUsuario({
     required this.id,
@@ -14,6 +40,8 @@ class PerfilUsuario {
     required this.ativo,
     required this.limiteAparelhos,
     required this.aparelhos,
+    this.avatarUrl,
+    this.banimento,
   });
 
   final String id;
@@ -22,17 +50,24 @@ class PerfilUsuario {
   final bool ativo;
   final int limiteAparelhos;
   final List<Map<String, dynamic>> aparelhos;
+  final String? avatarUrl;
+  final Banimento? banimento;
 
   /// Administradores ou contas com limite <= 0 não possuem limite de aparelhos.
   bool get hasUnlimitedDevices => isAdmin || limiteAparelhos <= 0;
 
   factory PerfilUsuario.fromMap(Map<String, dynamic> map) {
     final rawDevices = (map['aparelhos'] as List<dynamic>?) ?? const [];
+    final ativo = (map['ativo'] as bool?) ?? true;
+    final banimento = Banimento.fromMap(map['banimentos'] as Map?);
     return PerfilUsuario(
       id: map['id'] as String,
       nome: (map['nome'] as String?) ?? 'Membro',
       isAdmin: (map['is_admin'] as bool?) ?? false,
-      ativo: (map['ativo'] as bool?) ?? true,
+      ativo: ativo,
+      avatarUrl: map['avatar_url'] as String?,
+      // O permanente só vale enquanto o perfil está desativado.
+      banimento: ativo && banimento?.ate == null ? null : banimento,
       limiteAparelhos: (map['limite_aparelhos'] as int?) ?? 1,
       aparelhos: rawDevices
           .whereType<Map>()
@@ -198,6 +233,17 @@ class DeviceService {
     ),
   };
 
+  @visibleForTesting
+  static DeviceBlocked banido(Banimento b) => DeviceBlocked(
+    b.ate == null ? 'Conta banida' : 'Conta banida por um tempo',
+    [
+      b.ate == null
+          ? 'O administrador baniu você do clube para sempre.'
+          : 'Você volta a ter acesso em ${b.prazo.substring(4)}.',
+      if (b.motivo.isNotEmpty) 'Motivo: ${b.motivo}',
+    ].join('\n\n'),
+  );
+
   Future<DeviceCheckResult> validateAndRegisterCurrentDevice() async {
     final user = _client.auth.currentUser;
     if (user == null) {
@@ -209,7 +255,7 @@ class DeviceService {
 
     final row = await _client
         .from('perfis')
-        .select()
+        .select('*, banimentos(ate, motivo)')
         .eq('id', user.id)
         .maybeSingle()
         .retry(count: 1);
@@ -224,6 +270,7 @@ class DeviceService {
     }
 
     final perfil = PerfilUsuario.fromMap(row);
+    if (perfil.banimento case final banimento?) return banido(banimento);
     if (!perfil.ativo) {
       return const DeviceBlocked(
         'Conta desativada',

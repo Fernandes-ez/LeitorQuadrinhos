@@ -5,6 +5,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../shared/widgets/sheets.dart';
 import '../../auth/data/device_service.dart';
+import '../../chat/presentation/chat_groups_page.dart';
+import 'ban_sheet.dart';
 import 'password_reset_sheet.dart';
 
 typedef MemberAction = Future<void> Function(PerfilUsuario perfil);
@@ -17,13 +19,13 @@ class MembersTab extends StatefulWidget {
     required this.onCreate,
     required this.onLimit,
     required this.onReset,
-    required this.onToggle,
+    required this.onRestore,
   });
 
   final Future<void> Function() onCreate;
   final MemberAction onLimit;
   final MemberAction onReset;
-  final MemberAction onToggle;
+  final MemberAction onRestore;
 
   @override
   State<MembersTab> createState() => _MembersTabState();
@@ -63,7 +65,9 @@ class _MembersTabState extends State<MembersTab>
     final pedido = ++_pedido;
     setState(() => _carregando = true);
     try {
-      var query = Supabase.instance.client.from('perfis').select();
+      var query = Supabase.instance.client
+          .from('perfis')
+          .select('*, banimentos(ate, motivo)');
       // % e _ são curingas na busca do banco.
       final texto = _busca.text.trim().replaceAllMapped(
         RegExp(r'[\\%_]'),
@@ -109,10 +113,24 @@ class _MembersTabState extends State<MembersTab>
       await action(p);
       if (mounted) await _reload();
     };
+    final eu = Supabase.instance.client.auth.currentUser?.id;
     showActionSheet(
       context,
       title: p.nome,
       actions: [
+        // Quem está sem acesso não leria a mensagem.
+        if (p.id != eu && p.ativo && p.banimento == null)
+          (
+            icon: Icons.chat_bubble_outline_rounded,
+            label: 'Enviar mensagem',
+            detail: 'Abre a conversa privada com a pessoa',
+            onTap: () => ChatGroupsPage.openDmWith(
+              context,
+              userId: p.id,
+              userName: p.nome,
+              avatarUrl: p.avatarUrl,
+            ),
+          ),
         (
           icon: Icons.devices_rounded,
           label: 'Mudar o limite de aparelhos',
@@ -132,12 +150,22 @@ class _MembersTabState extends State<MembersTab>
           detail: 'Envia um link ao e-mail cadastrado',
           onTap: () => showPasswordResetSheet(context, p),
         ),
-        (
-          icon: p.ativo ? Icons.block_rounded : Icons.lock_open_rounded,
-          label: p.ativo ? 'Tirar o acesso' : 'Devolver o acesso',
-          detail: null,
-          onTap: run(widget.onToggle),
-        ),
+        if (p.banimento != null || !p.ativo)
+          (
+            icon: Icons.lock_open_rounded,
+            label: p.banimento == null
+                ? 'Devolver o acesso'
+                : 'Tirar o banimento',
+            detail: null,
+            onTap: run(widget.onRestore),
+          )
+        else if (!p.isAdmin)
+          (
+            icon: Icons.block_rounded,
+            label: 'Banir',
+            detail: 'Por um tempo ou para sempre',
+            onTap: run((p) => showBanSheet(context, p)),
+          ),
       ],
     );
   }
@@ -240,7 +268,7 @@ class _MembersTabState extends State<MembersTab>
   );
 }
 
-/// "Sem acesso, Administrador, 1 de 2 aparelhos".
+/// "Banido para sempre, 1 de 2 aparelhos" ou "Administrador, 3 aparelhos".
 @visibleForTesting
 String memberStatus(PerfilUsuario p) {
   final n = p.aparelhos.length;
@@ -249,7 +277,10 @@ String memberStatus(PerfilUsuario p) {
       : '$n de ${p.limiteAparelhos} '
             '${p.limiteAparelhos == 1 ? 'aparelho' : 'aparelhos'}';
   return [
-    if (!p.ativo) 'Sem acesso',
+    if (p.banimento case final b?)
+      'Banido ${b.prazo}'
+    else if (!p.ativo)
+      'Sem acesso',
     if (p.isAdmin) 'Administrador',
     aparelhos,
   ].join(', ');
