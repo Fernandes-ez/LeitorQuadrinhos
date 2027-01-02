@@ -129,12 +129,20 @@ class DeviceOffline extends DeviceCheckResult {
 }
 
 class DeviceBlocked extends DeviceCheckResult {
-  const DeviceBlocked(this.title, this.message, {this.aguardando = false});
+  const DeviceBlocked(
+    this.title,
+    this.message, {
+    this.aguardando = false,
+    this.emailAConfirmar,
+  });
   final String title;
   final String message;
 
   /// O pedido de cadastro ainda espera a resposta do administrador.
   final bool aguardando;
+
+  /// Endereço do cadastro, enquanto a pessoa não abre o link de confirmação.
+  final String? emailAConfirmar;
 }
 
 /// Identifica o aparelho atual e valida o limite de aparelhos em `public.perfis`.
@@ -216,22 +224,24 @@ class DeviceService {
 
   /// O que dizer a quem tem conta, mas ainda não é membro.
   @visibleForTesting
-  static DeviceBlocked semPerfil(String? status) => switch (status) {
-    'pendente' => const DeviceBlocked(
-      'Solicitação enviada',
-      'O administrador do clube precisa aceitar seu cadastro. '
-          'Volte aqui mais tarde para ver a resposta.',
-      aguardando: true,
-    ),
-    'recusada' => const DeviceBlocked(
-      'Cadastro não aceito',
-      'O administrador do clube não aceitou sua solicitação.',
-    ),
-    _ => const DeviceBlocked(
-      'Perfil não encontrado',
-      'Sua conta ainda não foi liberada pelo administrador.',
-    ),
-  };
+  static DeviceBlocked semPerfil(String? status, {String? emailAConfirmar}) =>
+      switch (status) {
+        'pendente' => DeviceBlocked(
+          'Solicitação enviada',
+          'O administrador do clube precisa aceitar seu cadastro. '
+              'Volte aqui mais tarde para ver a resposta.',
+          aguardando: true,
+          emailAConfirmar: emailAConfirmar,
+        ),
+        'recusada' => const DeviceBlocked(
+          'Cadastro não aceito',
+          'O administrador do clube não aceitou sua solicitação.',
+        ),
+        _ => const DeviceBlocked(
+          'Perfil não encontrado',
+          'Sua conta ainda não foi liberada pelo administrador.',
+        ),
+      };
 
   @visibleForTesting
   static DeviceBlocked banido(Banimento b) => DeviceBlocked(
@@ -263,10 +273,15 @@ class DeviceService {
     if (row == null) {
       final pedido = await _client
           .from('solicitacoes_cadastro')
-          .select('status')
+          .select('status, email, email_confirmado_em')
           .eq('id', user.id)
           .maybeSingle();
-      return semPerfil(pedido?['status'] as String?);
+      return semPerfil(
+        pedido?['status'] as String?,
+        emailAConfirmar: pedido?['email_confirmado_em'] != null
+            ? null
+            : pedido?['email'] as String?,
+      );
     }
 
     final perfil = PerfilUsuario.fromMap(row);

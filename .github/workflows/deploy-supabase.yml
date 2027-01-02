@@ -58,6 +58,7 @@ jobs:
           supabase functions deploy admin-reset-password --no-verify-jwt --yes
           supabase functions deploy signup-request --no-verify-jwt --yes
           supabase functions deploy push --no-verify-jwt --yes
+          supabase functions deploy email --no-verify-jwt --yes
 
       # O texto do e-mail mora em supabase/emails; mudar pelo painel do Supabase
       # é desfeito na próxima publicação.

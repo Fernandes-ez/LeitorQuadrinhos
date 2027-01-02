@@ -32,7 +32,10 @@ class _SignupRequestsSectionState extends State<SignupRequestsSection> {
     try {
       final rows = await _client
           .from('solicitacoes_cadastro')
-          .select('id, nome, email, mensagem, status, criado_em')
+          .select(
+            'id, nome, email, mensagem, status, criado_em, '
+            'email_confirmado_em',
+          )
           .neq('status', 'aceita')
           .order('criado_em', ascending: true);
       if (!mounted) return;
@@ -59,6 +62,17 @@ class _SignupRequestsSectionState extends State<SignupRequestsSection> {
             'A pessoa fica sem acesso. Você ainda pode aceitar depois, '
             'na lista de recusados.',
         confirmLabel: 'Recusar',
+      );
+      if (!ok || !mounted) return;
+    }
+    if (aceitar && pedido['email_confirmado_em'] == null) {
+      final ok = await confirmAction(
+        context,
+        title: 'Aceitar $nome sem confirmar o e-mail?',
+        message:
+            'A pessoa ainda não abriu o link que mandamos. Se o endereço '
+            'estiver errado, ela não recebe a resposta nem recupera a senha.',
+        confirmLabel: 'Aceitar',
       );
       if (!ok || !mounted) return;
     }
@@ -144,6 +158,12 @@ class _SignupRequestsSectionState extends State<SignupRequestsSection> {
             ),
             Text(
               '${p['email']}, ${relativeTime(p['criado_em'] as String?)}',
+              style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+            ),
+            Text(
+              p['email_confirmado_em'] == null
+                  ? 'E-mail ainda não confirmado'
+                  : 'E-mail confirmado',
               style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
             ),
             if (mensagem.isNotEmpty) ...[
