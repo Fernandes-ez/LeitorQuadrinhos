@@ -9,17 +9,32 @@ import '../../notifications/data/push_service.dart';
 import '../../notifications/presentation/push_settings.dart';
 import '../data/device_service.dart';
 import 'login_page.dart';
+import 'new_password_page.dart';
 
 /// Controla a navegação pós-login e valida a trava de aparelhos.
-class AuthGate extends StatelessWidget {
+class AuthGate extends StatefulWidget {
   const AuthGate({super.key, required this.onAccentColorChanged});
 
   final ValueChanged<Color> onAccentColorChanged;
 
   @override
+  State<AuthGate> createState() => _AuthGateState();
+}
+
+class _AuthGateState extends State<AuthGate> {
+  /// Vem no link de senha nova que o administrador envia.
+  String? _resetCode = Uri.base.queryParameters['senha'];
+
+  @override
   Widget build(BuildContext context) {
     if (!AppConfig.hasSupabaseConfig) {
       return const LoginPage();
+    }
+    if (_resetCode case final code? when code.isNotEmpty) {
+      return NewPasswordPage(
+        code: code,
+        onDone: () => setState(() => _resetCode = null),
+      );
     }
 
     return StreamBuilder<AuthState>(
@@ -35,7 +50,7 @@ class AuthGate extends StatelessWidget {
 
         return _DeviceValidationView(
           key: ValueKey(session.user.id),
-          onAccentColorChanged: onAccentColorChanged,
+          onAccentColorChanged: widget.onAccentColorChanged,
         );
       },
     );

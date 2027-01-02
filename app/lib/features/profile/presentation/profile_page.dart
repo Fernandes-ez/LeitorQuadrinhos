@@ -17,6 +17,7 @@ import '../../home/presentation/inicio_page.dart'
 import '../../search/data/catalog_index.dart';
 import '../data/profile_service.dart';
 import 'account_page.dart';
+import 'edit_profile_sheet.dart';
 import 'profile_sections.dart';
 import 'user_posts_page.dart';
 
@@ -28,6 +29,7 @@ class ProfilePage extends StatefulWidget {
     required this.unreadCount,
     required this.onOpenNotifications,
     this.onCatalogChanged,
+    this.onNameChanged,
   });
 
   final PerfilUsuario perfil;
@@ -36,6 +38,7 @@ class ProfilePage extends StatefulWidget {
 
   /// Chamado ao voltar do Painel Admin, que pode ter mudado o acervo.
   final VoidCallback? onCatalogChanged;
+  final ValueChanged<String>? onNameChanged;
 
   @override
   State<ProfilePage> createState() => _ProfilePageState();
@@ -119,6 +122,18 @@ class _ProfilePageState extends State<ProfilePage> {
     } finally {
       if (mounted) setState(() => _uploading = false);
     }
+  }
+
+  Future<void> _editProfile() async {
+    final novo = await showEditProfileSheet(
+      context,
+      nome: _profile!.nome,
+      bio: _profile!.bio,
+    );
+    if (novo == null || !mounted) return;
+    widget.onNameChanged?.call(novo.nome);
+    showMessage(context, 'Perfil salvo.');
+    await _loadProfile();
   }
 
   Future<void> _editFavorites() async {
@@ -216,11 +231,17 @@ class _ProfilePageState extends State<ProfilePage> {
                       children: [
                         ProfileHeader(
                           userId: _id,
-                          nome: widget.perfil.nome,
+                          nome: _profile?.nome ?? widget.perfil.nome,
                           avatarUrl: _avatarUrl,
                           profile: _profile,
                           uploading: _uploading,
                           onChangePhoto: _changePhoto,
+                        ),
+                        const SizedBox(height: 16),
+                        OutlinedButton(
+                          onPressed: _profile == null ? null : _editProfile,
+                          style: secondaryButtonStyle,
+                          child: const Text('Editar perfil'),
                         ),
                         if (_failed) ...[
                           const SizedBox(height: 16),

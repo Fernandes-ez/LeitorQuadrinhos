@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../shared/widgets/sheets.dart';
 import '../../auth/data/device_service.dart';
+import 'password_reset_sheet.dart';
 
 typedef MemberAction = Future<void> Function(PerfilUsuario perfil);
 
@@ -125,6 +126,12 @@ class _MembersTabState extends State<MembersTab>
             detail: 'Para quem trocou de celular',
             onTap: run(widget.onReset),
           ),
+        (
+          icon: Icons.key_rounded,
+          label: 'Resetar a senha',
+          detail: 'Cria um link para enviar ao e-mail da pessoa',
+          onTap: () => showPasswordResetSheet(context, p),
+        ),
         (
           icon: p.ativo ? Icons.block_rounded : Icons.lock_open_rounded,
           label: p.ativo ? 'Tirar o acesso' : 'Devolver o acesso',

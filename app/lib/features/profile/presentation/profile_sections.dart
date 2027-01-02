@@ -8,7 +8,7 @@ import '../../../shared/widgets/user_avatar.dart';
 import '../data/profile_service.dart';
 import 'public_profile_page.dart';
 
-/// Foto, nome e quem segue quem.
+/// Foto, nome, quem segue quem e a bio.
 class ProfileHeader extends StatelessWidget {
   const ProfileHeader({
     super.key,
@@ -32,7 +32,7 @@ class ProfileHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final foto = UserAvatar(name: nome, avatarUrl: avatarUrl, radius: 40);
-    return Row(
+    final cabecalho = Row(
       children: [
         if (onChangePhoto == null)
           foto
@@ -100,6 +100,16 @@ class ProfileHeader extends StatelessWidget {
             ],
           ),
         ),
+      ],
+    );
+    final bio = profile?.bio ?? '';
+    if (bio.isEmpty) return cabecalho;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        cabecalho,
+        const SizedBox(height: 12),
+        Text(bio, style: const TextStyle(fontSize: 16, height: 1.45)),
       ],
     );
   }

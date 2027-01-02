@@ -85,6 +85,9 @@ class _HomePageState extends State<HomePage> {
   int _unreadNotifications = 0;
   int _unreadChatGroups = 0;
 
+  /// Muda quando a pessoa edita o perfil.
+  late String _nome = widget.perfil.nome;
+
   /// Quando os avisos foram contados pela última vez.
   DateTime? _countedAt;
 
@@ -270,7 +273,7 @@ class _HomePageState extends State<HomePage> {
     ),
     HomeSection.feed => FeedPage(
       key: _feed,
-      userName: widget.perfil.nome,
+      userName: _nome,
       unreadCount: _unreadNotifications,
       onOpenNotifications: _openNotifications,
     ),
@@ -299,6 +302,7 @@ class _HomePageState extends State<HomePage> {
     ),
     HomeSection.perfil => ProfilePage(
       perfil: widget.perfil,
+      onNameChanged: (nome) => setState(() => _nome = nome),
       unreadCount: _unreadNotifications,
       onOpenNotifications: _openNotifications,
       onCatalogChanged: () => _inicio.currentState?.refresh(),

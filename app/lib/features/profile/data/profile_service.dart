@@ -156,6 +156,7 @@ List<Achievement> nextAchievements(List<Achievement> todas) {
 class MemberProfile {
   const MemberProfile({
     required this.nome,
+    this.bio = '',
     required this.avatarUrl,
     required this.seguidores,
     required this.seguindo,
@@ -164,6 +165,7 @@ class MemberProfile {
   });
 
   final String nome;
+  final String bio;
   final String? avatarUrl;
   final int seguidores;
   final int seguindo;
@@ -202,7 +204,7 @@ class ProfileService {
     final (perfil, seguidores, seguindo) = await (
       _client
           .from('perfis')
-          .select('nome, avatar_url, top_sagas')
+          .select('nome, bio, avatar_url, top_sagas')
           .eq('id', userId)
           .single(),
       _client.from('seguidores').select('seguidor_id').eq('seguido_id', userId),
@@ -210,6 +212,7 @@ class ProfileService {
     ).wait;
     return MemberProfile(
       nome: (perfil['nome'] as String?) ?? 'Membro',
+      bio: (perfil['bio'] as String?) ?? '',
       avatarUrl: perfil['avatar_url'] as String?,
       seguidores: seguidores.length,
       seguindo: seguindo.length,
@@ -231,6 +234,9 @@ class ProfileService {
     final porId = {for (final r in rows) r['id']: r};
     return [for (final id in ids.take(4)) ?porId[id]];
   }
+
+  Future<void> saveProfile({required String nome, required String bio}) =>
+      _client.from('perfis').update({'nome': nome, 'bio': bio}).eq('id', uid);
 
   Future<void> saveFavorites(List<Json> sagas) => _client
       .from('perfis')
