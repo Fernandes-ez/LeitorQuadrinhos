@@ -12,6 +12,7 @@ import '../../home/presentation/inicio_page.dart' show secondaryButtonStyle;
 import '../../profile/presentation/public_profile_page.dart';
 import '../../reader/presentation/edge_pull_layer.dart' show editionLabel;
 import '../data/feed_service.dart';
+import 'compose_page.dart';
 import 'mention_text.dart';
 import 'post_page.dart';
 
@@ -61,6 +62,15 @@ class _PostCardState extends State<PostCard> {
       setState(() => set(!liked));
       showMessage(context, 'Não deu para salvar a curtida. Tente de novo.');
     }
+  }
+
+  Future<void> _edit() async {
+    final salvou = await Navigator.of(
+      context,
+    ).push(MaterialPageRoute<bool>(builder: (_) => ComposePage(post: _post)));
+    if (salvou != true || !mounted) return;
+    setState(() => _revealed = true);
+    showMessage(context, 'Post atualizado.');
   }
 
   Future<void> _delete() async {
@@ -141,6 +151,7 @@ class _PostCardState extends State<PostCard> {
                               [
                                 if (_post.tipo == 'resenha') 'Opinião',
                                 relativeTime(_post.criadoEm),
+                                if (_post.editado) 'editado',
                               ].join(', '),
                               style: const TextStyle(
                                 fontSize: 13,
@@ -163,6 +174,12 @@ class _PostCardState extends State<PostCard> {
                     context,
                     title: 'Seu post',
                     actions: [
+                      (
+                        icon: Icons.edit_outlined,
+                        label: 'Editar post',
+                        detail: null,
+                        onTap: _edit,
+                      ),
                       (
                         icon: Icons.delete_outline_rounded,
                         label: 'Apagar post',

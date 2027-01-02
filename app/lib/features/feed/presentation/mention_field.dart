@@ -56,6 +56,17 @@ class MentionController extends TextEditingController {
     _replace(0, 0, '@${pronta.nome} ', cursorAtEnd: true);
   }
 
+  /// Abre um texto já publicado, com as [marcas] dele.
+  void open(String texto, List<Mention> marcas) {
+    _marcas
+      ..clear()
+      ..addAll(marcas);
+    value = TextEditingValue(
+      text: texto,
+      selection: TextSelection.collapsed(offset: texto.length),
+    );
+  }
+
   /// Duas coisas com o mesmo nome ganham nomes diferentes no texto.
   Mention _add(Mention m) {
     final igual = _marcas.where((x) => x.sameTarget(m)).firstOrNull;

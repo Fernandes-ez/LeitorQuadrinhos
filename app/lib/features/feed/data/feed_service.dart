@@ -17,13 +17,14 @@ class FeedPost {
     this.minhaEdicao,
   });
 
-  final Json data;
+  /// Troca quando o post é editado.
+  Json data;
   int likes;
   int comments;
   bool liked;
 
   /// Até qual edição da saga citada a pessoa já leu, nos posts com spoiler.
-  final num? minhaEdicao;
+  num? minhaEdicao;
 
   String get id => data['id'] as String;
   String get autorId => data['usuario_id'] as String;
@@ -34,7 +35,8 @@ class FeedPost {
   String get tipo => (data['tipo'] as String?) ?? 'post';
   bool get spoiler => data['contem_spoiler'] == true;
   String? get criadoEm => data['criado_em'] as String?;
-  late final List<Mention> marcas = Mention.parseAll(data['marcas']);
+  bool get editado => data['editado_em'] != null;
+  List<Mention> get marcas => Mention.parseAll(data['marcas']);
   Json? get saga => _map(data['sagas']);
   Json? get capitulo => _map(data['capitulos']);
   int? get pagina => (data['pagina'] as num?)?.toInt();
@@ -266,6 +268,33 @@ class FeedService {
     'contem_spoiler': spoiler,
     'marcas': [for (final m in marcas) m.toJson()],
   });
+
+  /// Grava a edição de [post] e o atualiza com o que ficou no banco.
+  Future<void> updatePost(
+    FeedPost post, {
+    required String texto,
+    required String? sagaId,
+    required String? capituloId,
+    required bool spoiler,
+    required List<Mention> marcas,
+  }) async {
+    final row = await _client
+        .from('feed_posts')
+        .update({
+          'texto': texto,
+          'saga_id': sagaId,
+          'capitulo_id': capituloId,
+          'contem_spoiler': spoiler,
+          'marcas': [for (final m in marcas) m.toJson()],
+        })
+        .eq('id', post.id)
+        .select(_select)
+        .single();
+    post.minhaEdicao = spoiler && sagaId != null
+        ? (await _myEditions([sagaId]))[sagaId]
+        : null;
+    post.data = row;
+  }
 
   Future<void> deletePost(String id) =>
       _client.from('feed_posts').delete().eq('id', id);

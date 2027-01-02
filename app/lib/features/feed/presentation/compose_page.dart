@@ -5,15 +5,18 @@ import '../../../shared/widgets/catalog_widgets.dart';
 import '../../../shared/widgets/confirm_dialog.dart';
 import '../../../shared/widgets/sheets.dart';
 import '../../catalog/presentation/saga_picker_page.dart';
+import '../../catalog/presentation/saga_review_sheet.dart' show parseReviewPost;
 import '../../home/presentation/inicio_page.dart' show secondaryButtonStyle;
 import '../../library/data/library_service.dart';
 import '../../reader/presentation/edge_pull_layer.dart' show editionLabel;
-import '../data/feed_service.dart' show FeedService;
+import '../data/feed_service.dart' show FeedPost, FeedService;
 import 'mention_field.dart';
 
-/// Escrever no Feed. Devolve `true` depois de publicar.
+/// Escrever no Feed ou editar [post]. Devolve `true` depois de gravar.
 class ComposePage extends StatefulWidget {
-  const ComposePage({super.key});
+  const ComposePage({super.key, this.post});
+
+  final FeedPost? post;
 
   @override
   State<ComposePage> createState() => _ComposePageState();
@@ -27,14 +30,37 @@ class _ComposePageState extends State<ComposePage> {
   bool _spoiler = false;
   bool _sending = false;
 
+  FeedPost? get _post => widget.post;
+
+  /// Opiniões e momentos são sobre a saga de onde saíram; só o texto e o
+  /// spoiler mudam.
+  bool get _sagaFixa => _post != null && _post!.tipo != 'post';
+
+  /// A nota e os climas de uma opinião, que ficam no fim do texto gravado.
+  String _detalhes = '';
+  int _limite = 280;
+
   /// O que a pessoa está lendo, para marcar com um toque.
   List<SagaProgress> _lendo = const [];
 
   @override
   void initState() {
     super.initState();
+    if (_post case final post?) {
+      var texto = post.texto;
+      if (post.tipo == 'resenha') {
+        texto = parseReviewPost(post.texto).texto;
+        _detalhes = post.texto.substring(texto.length).trim();
+        _limite = 500;
+      }
+      if (texto.characters.length > _limite) _limite = texto.characters.length;
+      _texto.open(texto, post.marcas);
+      _saga = post.saga;
+      _capitulo = post.capitulo;
+      _spoiler = post.spoiler;
+    }
     _texto.addListener(() => setState(() {}));
-    _loadReading();
+    if (!_sagaFixa) _loadReading();
   }
 
   @override
@@ -63,29 +89,67 @@ class _ComposePageState extends State<ComposePage> {
     }
   }
 
+  /// O texto como vai para o banco.
+  String get _final => '${_texto.text.trim()} $_detalhes'.trim();
+
+  /// Se há algo escrito que se perde ao sair.
+  bool get _mudou => switch (_post) {
+    null => _texto.text.trim().isNotEmpty,
+    final p =>
+      _final != p.texto.trim() ||
+          _spoiler != p.spoiler ||
+          _saga?['id'] != p.saga?['id'] ||
+          _capitulo?['id'] != p.capitulo?['id'],
+  };
+
+  /// Uma opinião só com a nota e um momento sem legenda não têm texto.
+  bool get _pronto =>
+      _mudou && (_final.isNotEmpty || (_sagaFixa && _saga != null));
+
   Future<void> _publish() async {
     setState(() => _sending = true);
+    final service = FeedService();
+    final sagaId = _saga?['id'] as String?;
+    final capituloId = _capitulo?['id'] as String?;
     try {
-      await FeedService().publish(
-        texto: _texto.text.trim(),
-        sagaId: _saga?['id'] as String?,
-        capituloId: _capitulo?['id'] as String?,
-        spoiler: _spoiler,
-        marcas: _texto.marcas,
-      );
+      if (_post case final post?) {
+        await service.updatePost(
+          post,
+          texto: _final,
+          sagaId: sagaId,
+          capituloId: capituloId,
+          spoiler: _spoiler,
+          marcas: _texto.marcas,
+        );
+      } else {
+        await service.publish(
+          texto: _final,
+          sagaId: sagaId,
+          capituloId: capituloId,
+          spoiler: _spoiler,
+          marcas: _texto.marcas,
+        );
+      }
       if (mounted) Navigator.pop(context, true);
     } catch (_) {
       if (!mounted) return;
       setState(() => _sending = false);
-      showMessage(context, 'Não deu para publicar. Tente de novo.');
+      showMessage(
+        context,
+        _post == null
+            ? 'Não deu para publicar. Tente de novo.'
+            : 'Não deu para salvar. Tente de novo.',
+      );
     }
   }
 
   Future<void> _leave() async {
     final ok = await confirmAction(
       context,
-      title: 'Descartar o post?',
-      message: 'O que você escreveu não fica guardado.',
+      title: _post == null ? 'Descartar o post?' : 'Descartar as mudanças?',
+      message: _post == null
+          ? 'O que você escreveu não fica guardado.'
+          : 'O post continua como estava.',
       confirmLabel: 'Descartar',
     );
     if (ok && mounted) Navigator.pop(context);
@@ -95,14 +159,14 @@ class _ComposePageState extends State<ComposePage> {
 
   @override
   Widget build(BuildContext context) {
-    final vazio = _texto.text.trim().isEmpty;
+    final editando = _post != null;
     return PopScope(
-      canPop: vazio || _sending,
+      canPop: !_mudou || _sending,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _leave();
       },
       child: Scaffold(
-        appBar: AppBar(title: const Text('Publicar')),
+        appBar: AppBar(title: Text(editando ? 'Editar post' : 'Publicar')),
         body: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 640),
@@ -120,7 +184,7 @@ class _ComposePageState extends State<ComposePage> {
                         autofocus: true,
                         minLines: 5,
                         maxLines: 10,
-                        maxLength: 280,
+                        maxLength: _limite,
                         textCapitalization: TextCapitalization.sentences,
                         style: const TextStyle(fontSize: 17, height: 1.45),
                         decoration: const InputDecoration(
@@ -146,11 +210,16 @@ class _ComposePageState extends State<ComposePage> {
                           ),
                         ),
                       const SizedBox(height: 14),
-                      const Text('Sobre qual saga?', style: _label),
-                      const SizedBox(height: 8),
+                      if (!_sagaFixa || _saga != null) ...[
+                        Text(
+                          _sagaFixa ? 'Sobre' : 'Sobre qual saga?',
+                          style: _label,
+                        ),
+                        const SizedBox(height: 8),
+                      ],
                       if (_saga case final saga?)
                         _chosen(saga)
-                      else ...[
+                      else if (!_sagaFixa) ...[
                         for (final p in _lendo) _reading(p),
                         OutlinedButton.icon(
                           onPressed: _search,
@@ -183,11 +252,16 @@ class _ComposePageState extends State<ComposePage> {
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
                     child: FilledButton(
-                      onPressed: vazio || _sending ? null : _publish,
+                      onPressed: _pronto && !_sending ? _publish : null,
                       style: FilledButton.styleFrom(
                         minimumSize: const Size.fromHeight(52),
                       ),
-                      child: Text(_sending ? 'Publicando' : 'Publicar'),
+                      child: Text(switch ((editando, _sending)) {
+                        (false, false) => 'Publicar',
+                        (false, true) => 'Publicando',
+                        (true, false) => 'Salvar',
+                        (true, true) => 'Salvando',
+                      }),
                     ),
                   ),
                 ),
@@ -255,14 +329,15 @@ class _ComposePageState extends State<ComposePage> {
             ],
           ),
         ),
-        IconButton(
-          tooltip: 'Tirar a saga',
-          icon: const Icon(Icons.close_rounded, size: 20),
-          onPressed: () => setState(() {
-            _saga = null;
-            _capitulo = null;
-          }),
-        ),
+        if (!_sagaFixa)
+          IconButton(
+            tooltip: 'Tirar a saga',
+            icon: const Icon(Icons.close_rounded, size: 20),
+            onPressed: () => setState(() {
+              _saga = null;
+              _capitulo = null;
+            }),
+          ),
       ],
     ),
   );
