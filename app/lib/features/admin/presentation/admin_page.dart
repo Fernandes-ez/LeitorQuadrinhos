@@ -21,6 +21,9 @@ class AdminPage extends StatefulWidget {
 class _AdminPageState extends State<AdminPage> {
   final _client = Supabase.instance.client;
   bool _scanning = false;
+
+  /// Só o dono do clube escolhe os administradores.
+  bool _isOwner = false;
   String? _scanResult;
 
   /// Muda quando um pedido vira membro, para a aba recarregar.
@@ -31,6 +34,16 @@ class _AdminPageState extends State<AdminPage> {
   void initState() {
     super.initState();
     _editorasFuture = _loadEditoras();
+    _loadIsOwner();
+  }
+
+  Future<void> _loadIsOwner() async {
+    try {
+      final isOwner = await _client.rpc<bool>('is_dono');
+      if (mounted) setState(() => _isOwner = isOwner);
+    } catch (_) {
+      // Sem a resposta, as opções de dono só não aparecem.
+    }
   }
 
   Future<List<Map<String, dynamic>>> _loadEditoras() async {
@@ -148,12 +161,13 @@ class _AdminPageState extends State<AdminPage> {
                       },
                     ),
                     const SizedBox(height: 8),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Administrador'),
-                      value: isAdmin,
-                      onChanged: (v) => setDialogState(() => isAdmin = v),
-                    ),
+                    if (_isOwner)
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Administrador'),
+                        value: isAdmin,
+                        onChanged: (v) => setDialogState(() => isAdmin = v),
+                      ),
                     if (errorText != null) ...[
                       const SizedBox(height: 8),
                       Text(
@@ -538,6 +552,44 @@ class _AdminPageState extends State<AdminPage> {
       if (mounted) {
         showMessage(context, 'Não deu para devolver o acesso. Tente de novo.');
       }
+    }
+  }
+
+  Future<void> _setAdmin(PerfilUsuario perfil) async {
+    final tornar = !perfil.isAdmin;
+    final ok = await confirmAction(
+      context,
+      title: tornar
+          ? 'Tornar ${perfil.nome} administrador?'
+          : 'Tirar a administração de ${perfil.nome}?',
+      message: tornar
+          ? 'A pessoa passa a aceitar cadastros, banir membros, resetar '
+                'senhas e mudar o acervo. Só você escolhe os administradores.'
+          : 'A pessoa continua no clube como membro.',
+      confirmLabel: tornar ? 'Tornar administrador' : 'Tirar',
+    );
+    if (!ok) return;
+    try {
+      await _client.rpc<void>(
+        'definir_administrador',
+        params: {'p_id': perfil.id, 'p_admin': tornar},
+      );
+      if (!mounted) return;
+      showMessage(
+        context,
+        tornar
+            ? '${perfil.nome} agora é administrador. O painel aparece quando '
+                  'a pessoa abrir o app de novo.'
+            : '${perfil.nome} não é mais administrador.',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showMessage(
+        context,
+        e is PostgrestException
+            ? e.message
+            : 'Não deu para salvar. Confira a internet e tente de novo.',
+      );
     }
   }
 
@@ -1029,6 +1081,7 @@ class _AdminPageState extends State<AdminPage> {
                     onLimit: _showEditDeviceLimitDialog,
                     onReset: _resetDevices,
                     onRestore: _restoreAccess,
+                    onSetAdmin: _isOwner ? _setAdmin : null,
                   ),
                   lista([
                     Text('Publicar no clube', style: titulo),

@@ -34,6 +34,18 @@ Deno.serve(async (req) => {
     const limiteAparelhos = Number(body.limite_aparelhos ?? 1) || 1;
     const isAdmin = Boolean(body.is_admin ?? false);
 
+    if (isAdmin && !auth.perfil.dono) {
+      return new Response(
+        JSON.stringify({
+          error: 'Só o dono do clube escolhe os administradores.',
+        }),
+        {
+          status: 403,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        },
+      );
+    }
+
     if (!email || !email.includes('@')) {
       return new Response(JSON.stringify({ error: 'E-mail inválido.' }), {
         status: 400,

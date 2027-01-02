@@ -40,6 +40,7 @@ class PerfilUsuario {
     required this.ativo,
     required this.limiteAparelhos,
     required this.aparelhos,
+    this.isOwner = false,
     this.avatarUrl,
     this.banimento,
   });
@@ -47,6 +48,9 @@ class PerfilUsuario {
   final String id;
   final String nome;
   final bool isAdmin;
+
+  /// Dono do clube: o único que escolhe os administradores.
+  final bool isOwner;
   final bool ativo;
   final int limiteAparelhos;
   final List<Map<String, dynamic>> aparelhos;
@@ -64,6 +68,7 @@ class PerfilUsuario {
       id: map['id'] as String,
       nome: (map['nome'] as String?) ?? 'Membro',
       isAdmin: (map['is_admin'] as bool?) ?? false,
+      isOwner: (map['dono'] as bool?) ?? false,
       ativo: ativo,
       avatarUrl: map['avatar_url'] as String?,
       // O permanente só vale enquanto o perfil está desativado.
@@ -327,6 +332,7 @@ class DeviceService {
       id: perfil.id,
       nome: perfil.nome,
       isAdmin: perfil.isAdmin,
+      isOwner: perfil.isOwner,
       ativo: perfil.ativo,
       limiteAparelhos: perfil.limiteAparelhos,
       aparelhos: updatedDevices,

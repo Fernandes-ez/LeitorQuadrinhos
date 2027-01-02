@@ -62,6 +62,19 @@ Deno.serve(async (req) => {
         );
     }
 
+    // Com o link, outro administrador entraria na conta do dono.
+    if (!auth.perfil.dono) {
+      const { data: alvo, error: alvoError } = await adminClient
+        .from('perfis')
+        .select('dono')
+        .eq('id', id)
+        .maybeSingle();
+      if (alvoError) throw alvoError;
+      if (alvo?.dono) {
+        return json({ error: 'O link do dono só vai por e-mail.' }, 403);
+      }
+    }
+
     const { data, error } = await adminClient.auth.admin.generateLink({
       type: 'recovery',
       email,

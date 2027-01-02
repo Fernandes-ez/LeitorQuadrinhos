@@ -135,7 +135,7 @@ export async function requireAuthenticatedPerfil(req: Request) {
   const adminClient = createClient(supabaseUrl, serviceRoleKey);
   const { data: perfil, error: perfilError } = await adminClient
     .from('perfis')
-    .select('id, nome, is_admin, ativo, banimentos(ate)')
+    .select('id, nome, is_admin, dono, ativo, banimentos(ate)')
     .eq('id', user.id)
     .maybeSingle();
 

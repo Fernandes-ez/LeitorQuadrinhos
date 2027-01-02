@@ -20,12 +20,16 @@ class MembersTab extends StatefulWidget {
     required this.onLimit,
     required this.onReset,
     required this.onRestore,
+    this.onSetAdmin,
   });
 
   final Future<void> Function() onCreate;
   final MemberAction onLimit;
   final MemberAction onReset;
   final MemberAction onRestore;
+
+  /// Dá ou tira a administração. Nulo para quem não é o dono do clube.
+  final MemberAction? onSetAdmin;
 
   @override
   State<MembersTab> createState() => _MembersTabState();
@@ -150,6 +154,17 @@ class _MembersTabState extends State<MembersTab>
           detail: 'Envia um link ao e-mail cadastrado',
           onTap: () => showPasswordResetSheet(context, p),
         ),
+        if (widget.onSetAdmin case final onSetAdmin?
+            when !p.isOwner &&
+                (p.isAdmin || (p.ativo && p.banimento == null)))
+          (
+            icon: p.isAdmin
+                ? Icons.remove_moderator_outlined
+                : Icons.add_moderator_outlined,
+            label: p.isAdmin ? 'Tirar a administração' : 'Tornar administrador',
+            detail: null,
+            onTap: run(onSetAdmin),
+          ),
         if (p.banimento != null || !p.ativo)
           (
             icon: Icons.lock_open_rounded,

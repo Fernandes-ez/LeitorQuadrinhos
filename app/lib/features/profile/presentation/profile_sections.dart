@@ -90,6 +90,7 @@ class ProfileHeader extends StatelessWidget {
                 style: Theme.of(context).textTheme.headlineSmall
                     ?.copyWith(fontSize: 28),
               ),
+              if (profile?.isAdmin ?? false) const AdminBadge(),
               Wrap(
                 spacing: 18,
                 children: [
@@ -150,6 +151,33 @@ class ProfileHeader extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Selo de quem administra o clube.
+class AdminBadge extends StatelessWidget {
+  const AdminBadge({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.verified_rounded,
+            size: 18,
+            color: Theme.of(context).colorScheme.primary,
+          ),
+          const SizedBox(width: 6),
+          const Text(
+            'Administrador',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          ),
+        ],
       ),
     );
   }
