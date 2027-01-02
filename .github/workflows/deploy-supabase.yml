@@ -58,3 +58,27 @@ jobs:
           supabase functions deploy admin-reset-password --no-verify-jwt --yes
           supabase functions deploy signup-request --no-verify-jwt --yes
           supabase functions deploy push --no-verify-jwt --yes
+
+      # O texto do e-mail mora em supabase/emails; mudar pelo painel do Supabase
+      # é desfeito na próxima publicação.
+      - name: Publicar o e-mail de senha nova
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then
+            echo "[AVISO] SUPABASE_ACCESS_TOKEN não configurado; e-mail pulado."
+            exit 0
+          fi
+          jq -n --rawfile corpo supabase/emails/senha-nova.html '{
+            mailer_subjects_recovery: "Sua nova senha no Alexandria",
+            mailer_templates_recovery_content: $corpo
+          }' > "$RUNNER_TEMP/email.json"
+          # A resposta traz a configuração inteira do login: não mostrar.
+          curl -sS --fail -X PATCH \
+            "https://api.supabase.com/v1/projects/rawqqjuzkepqlefryhde/config/auth" \
+            -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data @"$RUNNER_TEMP/email.json" -o "$RUNNER_TEMP/resposta.json"
+          jq -e --slurpfile novo "$RUNNER_TEMP/email.json" \
+            '.mailer_templates_recovery_content == $novo[0].mailer_templates_recovery_content' \
+            "$RUNNER_TEMP/resposta.json"
