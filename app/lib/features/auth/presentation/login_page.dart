@@ -5,6 +5,7 @@ import '../../../core/config/app_config.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../shared/widgets/android_download.dart';
 import '../../../shared/widgets/club_emblem.dart';
+import 'forgot_password_sheet.dart';
 
 /// Entrada do clube: marca e campos no meio, cadastro no rodapé da tela.
 class LoginPage extends StatefulWidget {
@@ -331,6 +332,18 @@ class _LoginPageState extends State<LoginPage> {
                     ),
             ),
           ),
+          if (!_cadastro) ...[
+            const SizedBox(height: 4),
+            TextButton(
+              onPressed: _loading
+                  ? null
+                  : () => showForgotPasswordSheet(
+                      context,
+                      email: _emailController.text.trim(),
+                    ),
+              child: const Text('Esqueci minha senha'),
+            ),
+          ],
         ],
       ),
     );

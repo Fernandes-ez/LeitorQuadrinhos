@@ -1,12 +1,14 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:leitor_quadrinhos/core/theme/app_theme.dart';
 import 'package:leitor_quadrinhos/features/admin/presentation/password_reset_sheet.dart';
 import 'package:leitor_quadrinhos/features/auth/data/device_service.dart';
+import 'package:leitor_quadrinhos/features/auth/presentation/login_page.dart';
 import 'package:leitor_quadrinhos/features/auth/presentation/new_password_page.dart';
 import 'package:leitor_quadrinhos/features/profile/presentation/edit_profile_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -152,20 +154,22 @@ void main() {
     });
   });
 
-  test('o e-mail vai para a pessoa com o link inteiro', () {
-    const link = 'https://alexandriaaa.netlify.app/?senha=a%2Bb&x';
-    final uri = passwordResetEmail(
-      email: 'ana+hq@exemplo.com',
-      nome: 'Ana & Zé',
-      link: link,
+  testWidgets('o admin envia o link ou copia', (tester) async {
+    servidor = (req) async => _json(
+      jsonDecode(req.body)['acao'] == 'link'
+          ? {'email': 'ana@exemplo.com', 'link': 'https://l'}
+          : {'email': 'ana@exemplo.com'},
     );
-    expect('$uri', startsWith('mailto:ana+hq@exemplo.com?subject=Sua%20nova'));
-    final corpo = Uri.decodeComponent('$uri'.split('&body=').last);
-    expect(corpo, allOf(contains('Olá, Ana & Zé!'), contains('\r\n$link\r\n')));
-  });
-
-  testWidgets('o admin vê para quem o link vai', (tester) async {
-    servidor = (_) async => _json({'email': 'ana@exemplo.com', 'link': 'l'});
+    String? copiado;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copiado = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      },
+    );
     await abrir(
       tester,
       botao(
@@ -176,14 +180,36 @@ void main() {
       ),
     );
     await tester.tap(find.text('abrir'));
-    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(pedidos, isEmpty);
+
+    await tester.tap(find.text('Enviar por e-mail'));
     await responder(tester);
-    expect(jsonDecode(pedidos.single.body), {'id': 'u1'});
+    expect(jsonDecode(pedidos.last.body), {'id': 'u1', 'acao': 'email'});
+    expect(find.textContaining('Link enviado para ana@exemplo.com'), findsOne);
+
+    await tester.tap(find.text('Copiar um link'));
+    await responder(tester);
+    expect(copiado, 'https://l');
+  });
+
+  testWidgets('esqueci a senha pede o link e avisa o que esperar', (
+    tester,
+  ) async {
+    servidor = (_) async => _json(const <String, Object>{});
+    await abrir(tester, const LoginPage());
+    await tester.ensureVisible(find.text('Esqueci minha senha'));
+    await tester.enterText(find.byType(TextFormField).first, 'ana@exemplo.com');
+    await tester.tap(find.text('Esqueci minha senha'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Enviar o link'));
+    await responder(tester);
+    expect(pedidos.single.url.path, endsWith('/recover'));
     expect(
-      find.textContaining('ana@exemplo.com', findRichText: true),
-      findsOneWidget,
+      jsonDecode(pedidos.single.body),
+      containsPair('email', 'ana@exemplo.com'),
     );
-    expect(find.text('Enviar por e-mail'), findsOneWidget);
+    expect(find.textContaining('Se este e-mail tem conta'), findsOneWidget);
   });
 
   testWidgets('o perfil salva nome e bio sem espaços sobrando', (tester) async {

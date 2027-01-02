@@ -129,7 +129,7 @@ class _MembersTabState extends State<MembersTab>
         (
           icon: Icons.key_rounded,
           label: 'Resetar a senha',
-          detail: 'Cria um link para enviar ao e-mail da pessoa',
+          detail: 'Envia um link ao e-mail cadastrado',
           onTap: () => showPasswordResetSheet(context, p),
         ),
         (
