@@ -6,6 +6,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:leitor_quadrinhos/core/theme/app_theme.dart';
 import 'package:leitor_quadrinhos/features/admin/presentation/admin_page.dart';
+import 'package:leitor_quadrinhos/features/feed/data/feed_service.dart';
+import 'package:leitor_quadrinhos/features/feed/presentation/post_page.dart';
 import 'package:leitor_quadrinhos/features/profile/presentation/public_profile_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -24,6 +26,19 @@ Map<String, Object?> _perfil(
   'dono': dono,
   'limite_aparelhos': 2,
   'aparelhos': <Object>[],
+};
+
+Map<String, Object?> _comentario(
+  String id,
+  Map<String, Object?> autor, {
+  String? pai,
+}) => {
+  'id': id,
+  'usuario_id': autor['id'],
+  'parent_id': pai,
+  'texto': 'Comentário de ${autor['nome']}',
+  'criado_em': '2027-01-01T12:00:00Z',
+  'perfis': autor,
 };
 
 void main() {
@@ -53,6 +68,15 @@ void main() {
         Object? corpo = <Object>[];
         if (path.endsWith('/is_dono')) corpo = souDono;
         if (path.endsWith('/definir_administrador')) corpo = null;
+        // O selo depende de o app pedir is_admin junto com o nome.
+        if (path.endsWith('/feed_comentarios') &&
+            req.url.query.contains('is_admin')) {
+          corpo = [
+            _comentario('c1', membros[0]),
+            _comentario('c2', membros[1]),
+            _comentario('c3', membros[3], pai: 'c1'),
+          ];
+        }
         if (path.endsWith('/perfis')) {
           final id = req.url.queryParameters['id'];
           corpo = id == null
@@ -158,5 +182,25 @@ void main() {
     await abrir(tester, const PublicProfilePage(key: Key('ana'), userId: '1'));
     expect(find.text('Ana'), findsOneWidget);
     expect(find.text('Administrador'), findsNothing);
+  });
+
+  testWidgets('no Feed, o selo fica ao lado do nome de quem administra', (
+    tester,
+  ) async {
+    Widget pagina(Map<String, Object?> autor) => PostPage(
+      key: ValueKey(autor['id']),
+      post: FeedPost({
+        'id': 'p',
+        'usuario_id': autor['id'],
+        'texto': 'Um post',
+        'criado_em': '2027-01-01T12:00:00Z',
+        'perfis': autor,
+      }),
+    );
+    // Nos comentários, Beto e a resposta de Duda têm o selo.
+    await abrir(tester, pagina(membros[0]));
+    expect(find.byTooltip('Administrador'), findsNWidgets(2));
+    await abrir(tester, pagina(membros[1]));
+    expect(find.byTooltip('Administrador'), findsNWidgets(3));
   });
 }

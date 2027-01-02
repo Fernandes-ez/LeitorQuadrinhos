@@ -9,6 +9,7 @@ import '../../../shared/widgets/user_avatar.dart';
 import '../../../shared/widgets/work_card.dart';
 import '../../catalog/presentation/saga_review_sheet.dart';
 import '../../home/presentation/inicio_page.dart' show secondaryButtonStyle;
+import '../../profile/presentation/profile_sections.dart' show adminMark;
 import '../../profile/presentation/public_profile_page.dart';
 import '../../reader/presentation/edge_pull_layer.dart' show editionLabel;
 import '../data/feed_service.dart';
@@ -140,8 +141,13 @@ class _PostCardState extends State<PostCard> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              meu ? 'Você' : _post.autor,
+                            Text.rich(
+                              TextSpan(
+                                text: meu ? 'Você' : _post.autor,
+                                children: [
+                                  if (_post.autorAdmin) adminMark(context),
+                                ],
+                              ),
                               style: const TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w700,

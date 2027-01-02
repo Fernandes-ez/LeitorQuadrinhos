@@ -31,6 +31,7 @@ class FeedPost {
   Json get _perfil => _map(data['perfis']) ?? const {};
   String get autor => (_perfil['nome'] as String?) ?? 'Membro';
   String? get avatarUrl => _perfil['avatar_url'] as String?;
+  bool get autorAdmin => _perfil['is_admin'] == true;
   String get texto => (data['texto'] as String?) ?? '';
   String get tipo => (data['tipo'] as String?) ?? 'post';
   bool get spoiler => data['contem_spoiler'] == true;
@@ -60,6 +61,7 @@ class FeedComment {
   String get autor =>
       ((data['perfis'] as Map?)?['nome'] as String?) ?? 'Membro';
   String? get avatarUrl => (data['perfis'] as Map?)?['avatar_url'] as String?;
+  bool get autorAdmin => (data['perfis'] as Map?)?['is_admin'] == true;
   String get texto => (data['texto'] as String?) ?? '';
   String? get criadoEm => data['criado_em'] as String?;
   late final List<Mention> marcas = Mention.parseAll(data['marcas']);
@@ -114,7 +116,7 @@ class FeedService {
   String get uid => _client.auth.currentUser?.id ?? '';
 
   static const _select =
-      '*, perfis!feed_posts_usuario_id_fkey(nome, avatar_url), '
+      '*, perfis!feed_posts_usuario_id_fkey(nome, avatar_url, is_admin), '
       'sagas(*, capitulos(drive_file_id)), capitulos(*)';
 
   /// Os posts mais recentes do clube, de quem a pessoa segue ou de [autorId].
@@ -217,7 +219,7 @@ class FeedService {
         .from('feed_comentarios')
         .select(
           'id, usuario_id, parent_id, texto, marcas, criado_em, '
-          'perfis!feed_comentarios_usuario_id_fkey(nome, avatar_url), '
+          'perfis!feed_comentarios_usuario_id_fkey(nome, avatar_url, is_admin), '
           'feed_comentarios_curtidas(usuario_id)',
         )
         .eq('post_id', postId)

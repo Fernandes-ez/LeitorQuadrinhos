@@ -183,6 +183,22 @@ class AdminBadge extends StatelessWidget {
   }
 }
 
+/// Selo de administrador para pôr logo depois do nome, na mesma linha.
+InlineSpan adminMark(BuildContext context, {double size = 16}) => WidgetSpan(
+  alignment: PlaceholderAlignment.middle,
+  child: Padding(
+    padding: const EdgeInsets.only(left: 4),
+    child: Tooltip(
+      message: 'Administrador',
+      child: Icon(
+        Icons.verified_rounded,
+        size: size,
+        color: Theme.of(context).colorScheme.primary,
+      ),
+    ),
+  ),
+);
+
 /// Três números lado a lado.
 class StatRow extends StatelessWidget {
   const StatRow(this.stats, {super.key});

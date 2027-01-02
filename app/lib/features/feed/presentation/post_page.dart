@@ -7,6 +7,7 @@ import '../../../shared/widgets/confirm_dialog.dart';
 import '../../../shared/widgets/message_field.dart';
 import '../../../shared/widgets/sheets.dart';
 import '../../../shared/widgets/user_avatar.dart';
+import '../../profile/presentation/profile_sections.dart' show adminMark;
 import '../../profile/presentation/public_profile_page.dart';
 import '../data/feed_service.dart';
 import '../data/mentions.dart' show MentionKind;
@@ -329,6 +330,7 @@ class _PostPageState extends State<PostPage> {
                       fontWeight: FontWeight.w700,
                     ),
                     children: [
+                      if (c.autorAdmin) adminMark(context, size: 15),
                       TextSpan(
                         text: '  ${relativeTime(c.criadoEm)}',
                         style: const TextStyle(
