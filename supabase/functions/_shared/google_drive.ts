@@ -135,7 +135,7 @@ export async function requireAuthenticatedPerfil(req: Request) {
   const adminClient = createClient(supabaseUrl, serviceRoleKey);
   const { data: perfil, error: perfilError } = await adminClient
     .from('perfis')
-    .select('id, nome, is_admin, ativo')
+    .select('id, nome, is_admin, ativo, banimentos(ate)')
     .eq('id', user.id)
     .maybeSingle();
 
@@ -145,6 +145,14 @@ export async function requireAuthenticatedPerfil(req: Request) {
 
   if (!perfil.ativo) {
     return { error: 'Conta desativada pelo administrador.', status: 403 };
+  }
+
+  // Há no máximo um banimento por pessoa, e por isso vem um objeto.
+  const banimento = perfil.banimentos as unknown as
+    | { ate: string | null }
+    | null;
+  if (banimento?.ate && new Date(banimento.ate) > new Date()) {
+    return { error: 'Conta banida temporariamente.', status: 403 };
   }
 
   return { adminClient, perfil, user };
