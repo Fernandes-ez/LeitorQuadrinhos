@@ -12,8 +12,12 @@ function json(body: unknown, status = 200) {
   });
 }
 
-/// Cria o link com que um membro escolhe uma senha nova. A senha atual continua
-/// valendo até lá, e quem envia o link é o administrador.
+/// Manda ao e-mail cadastrado o link com que um membro escolhe uma senha nova
+/// ou, com `acao: 'link'`, devolve o link para o administrador copiar. A senha
+/// atual continua valendo até a troca.
+///
+/// O texto do e-mail fica no Supabase, em Auth > Templates > Reset password, e
+/// leva ao mesmo endereço montado aqui.
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -44,6 +48,18 @@ Deno.serve(async (req) => {
     const email = conta?.user?.email;
     if (contaError || !email) {
       return json({ error: 'Esta conta não tem e-mail cadastrado.' }, 404);
+    }
+
+    if (body.acao !== 'link') {
+      const { error } = await adminClient.auth.resetPasswordForEmail(email);
+      if (!error) return json({ email });
+      console.error('admin-reset-password: envio', error);
+      return error.status === 429
+        ? json({ error: 'Um link já saiu há pouco. Espere um minuto.' }, 429)
+        : json(
+          { error: 'O e-mail não saiu. Copie o link e mande por outro meio.' },
+          502,
+        );
     }
 
     const { data, error } = await adminClient.auth.admin.generateLink({
